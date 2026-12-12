@@ -1,0 +1,8 @@
+build/
+data/
+.venv/
+*.exe
+*.o
+.env
+__pycache__/
+*.pyc

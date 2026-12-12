@@ -1,0 +1,13 @@
+{
+  "csv_path": "data/runs.csv",
+  "cycle_days": 14,
+  "cycle_start_date": "2026-12-12",
+  "db_path": "data/runs.db",
+  "mode": "fixed_cycle",
+  "ocr_host": "127.0.0.1",
+  "ocr_port": 9001,
+  "server_host": "127.0.0.1",
+  "server_port": 8080,
+  "target_km": 28.0,
+  "uploads_dir": "data/uploads"
+}

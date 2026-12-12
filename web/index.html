@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VietRace365 Running Tracker</title>
+  <link rel="stylesheet" href="/style.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+</head>
+<body>
+  <div class="container">
+    <header class="topbar">
+      <div>
+        <div class="title-row">
+          <h1>VietRace365 Running Tracker</h1>
+          <span id="realtime-clock" class="realtime-pill" title="Đồng hồ thời gian thực trên máy">
+            <span class="live-dot"></span>
+            <span id="realtime-text">--/--/---- · --:--:--</span>
+          </span>
+        </div>
+        <p id="goal-subtitle" class="subtitle">Đang tải cấu hình mục tiêu...</p>
+      </div>
+
+      <div class="cycle-nav">
+        <button id="btn-toggle-settings" class="btn btn-accent" title="Tuỳ chỉnh số ngày, mục tiêu km và ngày bắt đầu">
+          ⚙️ Tuỳ chỉnh mục tiêu
+        </button>
+        <button id="btn-prev-cycle" class="btn btn-ghost" title="Chu kỳ trước">◀ Trước</button>
+        <span id="cycle-range" class="cycle-badge">--/--/---- → --/--/----</span>
+        <button id="btn-today" class="btn btn-ghost" title="Quay về ngày thực tế hôm nay">Hôm nay</button>
+        <button id="btn-next-cycle" class="btn btn-ghost" title="Chu kỳ sau">Sau ▶</button>
+      </div>
+    </header>
+
+    <!-- Collapsible Flexible Goal Configuration Panel -->
+    <section id="settings-panel" class="card settings-card hidden">
+      <div class="card-header">
+        <div>
+          <h2>⚙️ Thiết lập mục tiêu linh hoạt</h2>
+          <p class="kpi-sub">Tuỳ chọn số ngày, tổng km mục tiêu, ngày bắt đầu hoặc cửa sổ trượt theo thời gian thực.</p>
+        </div>
+        <button type="button" id="btn-close-settings" class="btn btn-ghost">Đóng ✕</button>
+      </div>
+
+      <div class="preset-bar">
+        <span class="preset-label">Mẫu nhanh:</span>
+        <button type="button" class="chip" data-preset-days="7" data-preset-km="14">7 ngày · 14 km</button>
+        <button type="button" class="chip" data-preset-days="14" data-preset-km="28">14 ngày · 28 km</button>
+        <button type="button" class="chip" data-preset-days="21" data-preset-km="42">21 ngày · 42 km</button>
+        <button type="button" class="chip" data-preset-days="30" data-preset-km="60">30 ngày · 60 km</button>
+        <button type="button" class="chip" data-preset-days="30" data-preset-km="100">30 ngày · 100 km</button>
+      </div>
+
+      <form id="settings-form" class="settings-grid">
+        <label>
+          Kiểu tính chu kỳ
+          <select id="cfg-mode">
+            <option value="fixed_cycle">Theo ngày bắt đầu (lặp mỗi N ngày)</option>
+            <option value="rolling">Cửa sổ trượt (N ngày gần nhất tới hôm nay)</option>
+          </select>
+        </label>
+
+        <label id="cfg-start-wrap">
+          <span>Ngày bắt đầu chu kỳ <small id="cfg-start-dmy" class="dmy-hint"></small></span>
+          <div class="inline-input">
+            <input type="date" id="cfg-start-date" required />
+            <button type="button" id="btn-set-start-today" class="btn btn-ghost" title="Đặt ngày bắt đầu là hôm nay">Hôm nay</button>
+          </div>
+        </label>
+
+        <label>
+          Số ngày trong chu kỳ (1 – 366)
+          <input type="number" id="cfg-days" min="1" max="366" step="1" required />
+        </label>
+
+        <label>
+          Mục tiêu tổng quãng đường (km)
+          <input type="number" id="cfg-target-km" min="0.1" max="10000" step="0.1" required />
+        </label>
+
+        <div class="settings-footer">
+          <div id="cfg-pace-preview" class="pace-preview">
+            Trung bình chỉ tiêu: <strong>2.00 km/ngày</strong>
+          </div>
+          <button type="submit" class="btn btn-primary">Lưu mục tiêu</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="kpi-grid">
+      <article class="card kpi-card">
+        <span class="kpi-label">Tổng quãng đường</span>
+        <div class="kpi-value">
+          <span id="stat-total-km">0.00</span>
+          <small>/ <span id="stat-target-km">--</span> km</small>
+        </div>
+        <div class="progress-track">
+          <div id="stat-progress-bar" class="progress-fill" style="width: 0%"></div>
+        </div>
+        <span id="stat-progress-text" class="kpi-sub">0.0% hoàn thành</span>
+      </article>
+
+      <article class="card kpi-card">
+        <span class="kpi-label">Trạng thái Dư / Nợ km</span>
+        <div id="stat-delta" class="kpi-value">0.00 km</div>
+        <span id="stat-expected" class="kpi-sub">Chỉ tiêu tính tới hiện tại: 0.00 km</span>
+      </article>
+
+      <article class="card kpi-card">
+        <span class="kpi-label">Mục tiêu bù mỗi ngày còn lại</span>
+        <div id="stat-pace" class="kpi-value">0.00 <small>km/ngày</small></div>
+        <span id="stat-days" class="kpi-sub">Ngày 0/0 · Còn 0 ngày</span>
+      </article>
+
+      <article class="card kpi-card">
+        <span class="kpi-label">Trạng thái & Ngày thực tế</span>
+        <div id="stat-status-badge" class="status-pill status-pending">Đang theo dõi</div>
+        <span id="stat-ref-date" class="kpi-sub">Tính tới: --/--/----</span>
+      </article>
+    </section>
+
+    <main class="main-grid">
+      <section class="card chart-card">
+        <div class="card-header">
+          <div>
+            <h2>Biểu đồ tiến độ</h2>
+            <span id="chart-legend-note" class="legend-note">Đang tải...</span>
+          </div>
+          <div class="chart-toolbar">
+            <div class="tabs">
+              <button id="view-day" class="tab" type="button">Ngày</button>
+              <button id="view-week" class="tab active" type="button">Tuần</button>
+              <button id="view-month" class="tab" type="button">Tháng</button>
+            </div>
+            <div class="chart-nav">
+              <button id="btn-chart-prev" class="btn btn-ghost btn-sm" type="button" title="Kỳ trước">◀</button>
+              <span id="chart-period-label" class="period-pill">--</span>
+              <button id="btn-chart-today" class="btn btn-ghost btn-sm" type="button">Hôm nay</button>
+              <button id="btn-chart-next" class="btn btn-ghost btn-sm" type="button" title="Kỳ sau">▶</button>
+            </div>
+          </div>
+        </div>
+        <div id="chart-canvas-wrap" class="chart-wrap">
+          <canvas id="dailyChart"></canvas>
+        </div>
+        <div id="month-calendar-wrap" class="month-wrap hidden"></div>
+      </section>
+
+      <section class="card upload-card">
+        <div class="card-header">
+          <h2>Ghi nhận buổi chạy</h2>
+          <div class="tabs">
+            <button id="tab-ocr" class="tab active">Tải ảnh VietRace365</button>
+            <button id="tab-manual" class="tab">Nhập thủ công</button>
+          </div>
+        </div>
+
+        <div id="panel-ocr">
+          <label id="dropzone" class="dropzone" for="file-input">
+            <input type="file" id="file-input" accept="image/*" hidden />
+            <div class="dropzone-icon">📸</div>
+            <div class="dropzone-text">Kéo thả hoặc bấm chọn ảnh chụp màn hình VietRace365</div>
+            <div class="dropzone-hint">PNG / JPG / WEBP · C++ Raw Socket → Python Gemini OCR · Tự cộng dồn nếu nhiều ảnh cùng ngày</div>
+          </label>
+
+          <div id="extract-loading" class="notice notice-info hidden">
+            Đang gửi ảnh qua TCP Socket tới Python OCR Worker...
+          </div>
+
+          <form id="confirm-form" class="confirm-form hidden">
+            <div class="preview-row">
+              <img id="image-preview" alt="Xem trước ảnh" />
+              <div class="preview-fields">
+                <div id="duplicate-warning" class="notice notice-warn hidden">
+                  ⚠️ Ảnh này đã từng được lưu trong hệ thống (trùng SHA-256).
+                </div>
+                <div id="not-today-warning" class="notice notice-error hidden"></div>
+                <label>
+                  <span>Ngày chạy (chỉ nhận ảnh hôm nay) <small id="confirm-date-dmy" class="dmy-hint"></small></span>
+                  <input type="date" id="confirm-date" readonly required />
+                </label>
+                <label>
+                  Quãng đường (km)
+                  <input type="number" id="confirm-km" step="0.01" min="0.01" max="500" required />
+                </label>
+                <input type="hidden" id="confirm-hash" />
+                <div class="form-actions">
+                  <button type="submit" id="btn-confirm-save" class="btn btn-primary">Xác nhận & Lưu</button>
+                  <button type="button" id="btn-cancel-confirm" class="btn btn-ghost">Huỷ</button>
+                </div>
+              </div>
+            </div>
+          </form>
+        </div>
+
+        <form id="manual-form" class="manual-form hidden">
+          <label>
+            <span>Ngày chạy <small id="manual-date-dmy" class="dmy-hint"></small></span>
+            <div class="inline-input">
+              <input type="date" id="manual-date" required />
+              <button type="button" id="btn-manual-today" class="btn btn-ghost">Hôm nay</button>
+            </div>
+          </label>
+          <label>
+            Quãng đường (km)
+            <input type="number" id="manual-km" step="0.01" min="0.01" max="500" placeholder="VD: 3.25" required />
+          </label>
+          <button type="submit" class="btn btn-primary">Lưu buổi chạy</button>
+        </form>
+
+        <div id="feedback-banner" class="notice hidden"></div>
+      </section>
+    </main>
+
+    <section class="card history-card">
+      <div class="card-header">
+        <h2>Lịch sử buổi chạy trong giai đoạn đang xem</h2>
+        <span id="history-count" class="kpi-sub">0 buổi chạy</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Ngày chạy (DD/MM/YYYY)</th>
+              <th>Quãng đường</th>
+              <th>Nguồn & Bằng chứng</th>
+              <th>Thời điểm lưu</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="runs-tbody">
+            <tr><td colspan="6" class="empty-cell">Chưa có buổi chạy nào trong giai đoạn này.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <!-- Evidence Image Lightbox Modal -->
+  <div id="evidence-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="modal-backdrop"></div>
+    <div class="modal-content card">
+      <div class="card-header">
+        <div>
+          <h2 id="modal-title">Ảnh bằng chứng buổi chạy</h2>
+          <p id="modal-meta" class="kpi-sub">--</p>
+        </div>
+        <button type="button" id="btn-close-modal" class="btn btn-ghost">Đóng ✕</button>
+      </div>
+      <div class="modal-img-wrap">
+        <img id="modal-image" alt="Ảnh bằng chứng VietRace365" />
+      </div>
+      <div id="modal-hash" class="modal-hash">SHA-256: --</div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
