@@ -94,7 +94,7 @@ Hệ thống theo dõi mục tiêu chạy bộ tích hợp trích xuất tự đ
 ## 4. Hướng dẫn Build & Chạy ứng dụng
 
 ### Cách 1: Khởi chạy nhanh bằng 1 lệnh (`run.ps1`)
-Script `run.ps1` tự động build `vietrace_server.exe` (nếu chưa có), bật ngầm Python OCR Worker và chạy C++ HTTP Server:
+Script `run.ps1` **luôn tự động biên dịch lại** `vietrace_server.exe` để đảm bảo bản chạy là mới nhất, bật ngầm Python OCR Worker và chạy C++ HTTP Server trên `0.0.0.0`:
 
 ```powershell
 # Chạy với Gemini Flash OCR thật (cần đặt $env:GEMINI_API_KEY trước)
@@ -106,7 +106,8 @@ Script `run.ps1` tự động build `vietrace_server.exe` (nếu chưa có), b�
 # Đổi cổng tuỳ ý (mặc định Web: 8080, OCR Worker: 9001)
 .\run.ps1 -Port 8080 -OcrPort 9001
 ```
-Sau đó mở trình duyệt tại: **http://127.0.0.1:8080** (bấm `Ctrl + C` trên cửa sổ PowerShell để dừng cả 2 tiến trình).
+- Trên máy tính mở: **http://127.0.0.1:8080**
+- Trên điện thoại (giao diện app riêng **1 file HTML tự chứa** `web/mobile.html`): chạy thêm `.\tunnel.ps1` rồi mở `https://....trycloudflare.com/mobile.html` bằng Chrome/Safari và bấm **Thêm vào Màn hình chính** (hỗ trợ cả chạy ngoại tuyến lưu trên máy, xuất `.gpx` và đẩy đồng bộ lên Server).
 
 ---
 

@@ -1,0 +1,912 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0b1120" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>VietRace365 Mobile GPS</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --surface: #151f32;
+      --surface-2: #1e2b45;
+      --border: #2a3a57;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --primary: #38bdf8;
+      --green: #22c55e;
+      --red: #ef4444;
+      --amber: #f59e0b;
+      --purple: #a78bfa;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      padding-bottom: 78px;
+      line-height: 1.45;
+    }
+    .app-header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(11, 17, 32, 0.94);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+    .brand { display: flex; flex-direction: column; }
+    .brand h1 { font-size: 1.05rem; font-weight: 800; letter-spacing: -0.02em; }
+    .brand small { font-size: 0.74rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .conn-pill {
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .conn-pill.ok { color: #86efac; border-color: rgba(34, 197, 94, 0.45); background: rgba(34, 197, 94, 0.14); }
+    .conn-pill.offline { color: #fde68a; border-color: rgba(245, 158, 11, 0.45); background: rgba(245, 158, 11, 0.14); }
+
+    .view { display: none; padding: 14px 14px 20px; max-width: 560px; margin: 0 auto; }
+    .view.active { display: block; }
+
+    .hero-card {
+      background: linear-gradient(160deg, var(--surface-2), var(--surface));
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 18px 16px;
+      text-align: center;
+      margin-bottom: 12px;
+    }
+    .hero-km {
+      font-size: 3.35rem;
+      font-weight: 900;
+      line-height: 1.05;
+      letter-spacing: -0.03em;
+      font-variant-numeric: tabular-nums;
+      color: var(--text);
+    }
+    .hero-km span { font-size: 1.15rem; color: var(--muted); font-weight: 600; }
+    .hero-label { font-size: 0.75rem; text-transform: uppercase; color: var(--muted); letter-spacing: 0.06em; margin-bottom: 4px; }
+
+    .hud-row {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin-top: 14px;
+      padding-top: 14px;
+      border-top: 1px solid rgba(148, 163, 184, 0.15);
+    }
+    .hud-box { display: flex; flex-direction: column; gap: 2px; }
+    .hud-box small { font-size: 0.7rem; color: var(--muted); text-transform: uppercase; }
+    .hud-box strong { font-size: 1.08rem; font-variant-numeric: tabular-nums; }
+
+    .status-strip {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 9px 12px;
+      margin-bottom: 12px;
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+    .sig-badge { font-weight: 700; color: var(--primary); }
+    .sig-badge.live { color: var(--green); }
+    .sig-badge.warn { color: var(--amber); }
+
+    .map-box {
+      width: 100%;
+      height: 230px;
+      border-radius: 16px;
+      border: 1px solid var(--border);
+      background: #080d19;
+      overflow: hidden;
+      margin-bottom: 14px;
+      position: relative;
+    }
+    .map-fallback {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 16px;
+      color: var(--muted);
+      font-size: 0.84rem;
+    }
+
+    .controls { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }
+    .btn {
+      border: none;
+      border-radius: 14px;
+      padding: 15px 14px;
+      font-size: 0.98rem;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: transform 0.1s ease, opacity 0.15s ease;
+    }
+    .btn:active { transform: scale(0.98); }
+    .btn-full { grid-column: 1 / -1; }
+    .btn-primary { background: var(--primary); color: #082f49; }
+    .btn-green { background: var(--green); color: #052e16; }
+    .btn-ghost { background: var(--surface); color: var(--text); border: 1px solid var(--border); }
+    .btn-red { background: rgba(239, 68, 68, 0.16); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.45); }
+    .btn-sm { padding: 8px 12px; font-size: 0.8rem; border-radius: 10px; }
+    .hidden { display: none !important; }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 14px;
+      margin-bottom: 12px;
+    }
+    .card h2 { font-size: 0.96rem; margin-bottom: 8px; }
+    .note {
+      border-radius: 12px;
+      padding: 10px 12px;
+      font-size: 0.82rem;
+      margin-top: 8px;
+      background: rgba(56, 189, 248, 0.12);
+      color: #bae6fd;
+      border: 1px solid rgba(56, 189, 248, 0.3);
+    }
+    .note.warn { background: rgba(245, 158, 11, 0.14); color: #fde68a; border-color: rgba(245, 158, 11, 0.35); }
+    .note.err { background: rgba(239, 68, 68, 0.16); color: #fecaca; border-color: rgba(239, 68, 68, 0.4); }
+    .note.ok { background: rgba(34, 197, 94, 0.15); color: #bbf7d0; border-color: rgba(34, 197, 94, 0.38); }
+
+    .run-item {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px 14px;
+      margin-bottom: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .run-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .run-km { font-size: 1.25rem; font-weight: 800; color: var(--green); }
+    .run-meta { font-size: 0.8rem; color: var(--muted); }
+    .run-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+    label.field { display: flex; flex-direction: column; gap: 6px; font-size: 0.82rem; color: var(--muted); margin-bottom: 10px; }
+    input[type="url"], input[type="text"] {
+      width: 100%;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 11px 12px;
+      font-size: 0.9rem;
+    }
+    code.url-box {
+      display: block;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-family: ui-monospace, Consolas, monospace;
+      font-size: 0.74rem;
+      color: var(--primary);
+      word-break: break-all;
+      margin-top: 4px;
+      user-select: all;
+    }
+
+    .bottom-nav {
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      z-index: 30;
+      background: rgba(15, 23, 42, 0.96);
+      backdrop-filter: blur(12px);
+      border-top: 1px solid var(--border);
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      padding-bottom: env(safe-area-inset-bottom, 0);
+    }
+    .nav-btn {
+      background: transparent;
+      border: none;
+      color: var(--muted);
+      padding: 10px 6px 12px;
+      font-size: 0.75rem;
+      font-weight: 700;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      cursor: pointer;
+    }
+    .nav-btn span.ico { font-size: 1.25rem; }
+    .nav-btn.active { color: var(--primary); }
+  </style>
+</head>
+<body>
+  <header class="app-header">
+    <div class="brand">
+      <h1>🏃 VietRace365 Mobile</h1>
+      <small id="clock-text">--/--/---- · --:--:--</small>
+    </div>
+    <span id="conn-pill" class="conn-pill">Đang kiểm tra...</span>
+  </header>
+
+  <!-- TAB 1: LIVE GPS RUNNER -->
+  <main id="view-run" class="view active">
+    <section class="hero-card">
+      <div class="hero-label">Quãng đường buổi chạy</div>
+      <div class="hero-km" id="m-dist">0.00 <span>km</span></div>
+      <div class="hud-row">
+        <div class="hud-box">
+          <small>Thời gian</small>
+          <strong id="m-time">00:00</strong>
+        </div>
+        <div class="hud-box">
+          <small>Pace TB</small>
+          <strong id="m-pace">--:--</strong>
+        </div>
+        <div class="hud-box">
+          <small>Tốc độ</small>
+          <strong id="m-speed">0.0 km/h</strong>
+        </div>
+      </div>
+    </section>
+
+    <div class="status-strip">
+      <span id="m-sig" class="sig-badge">GPS: Sẵn sàng</span>
+      <span id="m-pts">0 điểm · 0 lọc nhiễu</span>
+    </div>
+
+    <div id="m-map" class="map-box">
+      <div id="m-map-fallback" class="map-fallback">
+        <div>🗺️ Đang tải bản đồ OpenStreetMap...</div>
+        <small>Nếu chạy ngoại tuyến, app vẫn ghi toạ độ &amp; tính chính xác km + file .GPX</small>
+      </div>
+    </div>
+
+    <div class="controls">
+      <button id="btn-start" class="btn btn-primary btn-full" type="button">▶ Bắt đầu chạy GPS</button>
+      <button id="btn-pause" class="btn btn-ghost hidden" type="button">⏸ Tạm dừng</button>
+      <button id="btn-resume" class="btn btn-primary hidden" type="button">▶ Tiếp tục</button>
+      <button id="btn-finish" class="btn btn-green hidden" type="button">🏁 Kết thúc &amp; Lưu</button>
+      <button id="btn-discard" class="btn btn-red btn-full hidden" type="button">✕ Huỷ buổi chạy</button>
+    </div>
+
+    <div id="m-feedback" class="note hidden"></div>
+
+    <div id="https-warning" class="note warn hidden">
+      ⚠️ Trình duyệt điện thoại chỉ cấp quyền GPS khi mở qua <strong>HTTPS</strong> (chạy <code>.\tunnel.ps1</code> trên máy tính rồi mở link <code>https://...trycloudflare.com/mobile.html</code>).
+    </div>
+  </main>
+
+  <!-- TAB 2: HISTORY & GPX -->
+  <section id="view-history" class="view">
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+        <h2 style="margin:0;">Lịch sử buổi chạy</h2>
+        <button id="btn-refresh-history" class="btn btn-ghost btn-sm" type="button">🔄 Làm mới</button>
+      </div>
+      <p id="history-subtitle" class="run-meta" style="margin-top:4px;">Đang tải...</p>
+    </div>
+    <div id="history-list"></div>
+  </section>
+
+  <!-- TAB 3: SETTINGS & BACKGROUND LOCKED-SCREEN GUIDE -->
+  <section id="view-settings" class="view">
+    <div class="card">
+      <h2>🔗 Kết nối C++ Server</h2>
+      <p class="run-meta" style="margin-bottom:10px;">
+        Khi mở qua link tunnel hoặc LAN (<code>http://.../mobile.html</code>), app tự nhận Server. Nếu bạn mở file <code>mobile.html</code> trực tiếp trên điện thoại, hãy dán URL HTTPS Tunnel vào đây:
+      </p>
+      <label class="field">
+        Địa chỉ Server (để trống = tự nhận theo trang hiện tại)
+        <input type="url" id="cfg-server-url" placeholder="https://abc-xyz.trycloudflare.com" />
+      </label>
+      <div style="display:flex;gap:8px;">
+        <button id="btn-save-server" class="btn btn-primary btn-sm" type="button">Lưu &amp; Kiểm tra</button>
+        <button id="btn-clear-server" class="btn btn-ghost btn-sm" type="button">Dùng mặc định</button>
+      </div>
+      <div id="cfg-test-msg" class="note hidden"></div>
+    </div>
+
+    <div class="card">
+      <h2>🔒 Chạy tắt màn hình (Android &amp; iOS)</h2>
+      <p class="run-meta">
+        Để khoá màn hình bỏ túi mà GPS không bị tạm dừng bởi iOS/Android, cài app miễn phí <strong>OwnTracks</strong> (iOS &amp; Android) hoặc <strong>GPSLogger</strong> (Android) và dán URL sau:
+      </p>
+      <div style="margin-top:8px;">
+        <small class="run-meta"><strong>OwnTracks (iOS &amp; Android · HTTP POST):</strong></small>
+        <code id="url-owntracks" class="url-box">--</code>
+      </div>
+      <div style="margin-top:8px;">
+        <small class="run-meta"><strong>GPSLogger (Android · Custom URL):</strong></small>
+        <code id="url-gpslogger" class="url-box">--</code>
+      </div>
+    </div>
+  </section>
+
+  <nav class="bottom-nav">
+    <button class="nav-btn active" data-tab="run" type="button"><span class="ico">🏃</span>Chạy GPS</button>
+    <button class="nav-btn" data-tab="history" type="button"><span class="ico">📋</span>Lịch sử</button>
+    <button class="nav-btn" data-tab="settings" type="button"><span class="ico">⚙️</span>Kết nối</button>
+  </nav>
+
+  <script>
+  (() => {
+    const STORAGE_SERVER = "vietrace_mobile_server_v1";
+    const STORAGE_LOCAL_RUNS = "vietrace_mobile_local_runs_v1";
+    const STORAGE_ACTIVE = "vietrace_mobile_active_v1";
+
+    const $ = (id) => document.getElementById(id);
+
+    function getServerBase() {
+      const saved = (localStorage.getItem(STORAGE_SERVER) || "").trim().replace(/\/+$/, "");
+      if (saved) return saved;
+      if (window.location.protocol === "http:" || window.location.protocol === "https:") {
+        return window.location.origin;
+      }
+      return "";
+    }
+
+    function todayIso() {
+      const d = new Date();
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    }
+
+    function formatDmy(iso) {
+      if (!iso || iso.length < 10) return "--/--/----";
+      const [y, m, d] = iso.slice(0, 10).split("-");
+      return `${d}/${m}/${y}`;
+    }
+
+    function formatTime(sec) {
+      const s = Math.max(0, Math.round(sec || 0));
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      const r = s % 60;
+      return h > 0
+        ? `${h}:${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`
+        : `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+    }
+
+    function formatPace(secPerKm) {
+      if (!secPerKm || !Number.isFinite(secPerKm) || secPerKm <= 0) return "--:--";
+      const t = Math.round(secPerKm);
+      return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
+    }
+
+    // Haversine & 4-stage noise filter (mirrors C++ GpsTrackProcessor)
+    function haversineMeters(lat1, lon1, lat2, lon2) {
+      const toRad = (d) => (d * Math.PI) / 180;
+      const dLat = toRad(lat2 - lat1);
+      const dLon = toRad(lon2 - lon1);
+      const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+      return 6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(Math.max(0, 1 - a)));
+    }
+
+    function evaluateLocalTrack(points) {
+      let accepted = [];
+      let filtered = 0;
+      let meters = 0;
+      let movingSec = 0;
+      let speedMps = 0;
+      let last = null;
+
+      for (const p of points) {
+        if (!Number.isFinite(p.lat) || !Number.isFinite(p.lon) || (p.lat === 0 && p.lon === 0)) {
+          filtered++;
+          continue;
+        }
+        if (p.accuracy_m > 0 && p.accuracy_m > 35) {
+          filtered++;
+          continue;
+        }
+        if (!last) {
+          accepted.push(p);
+          last = p;
+          continue;
+        }
+        const step = haversineMeters(last.lat, last.lon, p.lat, p.lon);
+        const dt = p.timestamp_ms > last.timestamp_ms ? (p.timestamp_ms - last.timestamp_ms) / 1000 : 0;
+        const spd = dt > 0.05 ? step / dt : 0;
+        if (dt > 0.05 && spd > 11.5) {
+          filtered++;
+          continue;
+        }
+        const minStep = p.accuracy_m > 0 ? Math.max(2.5, Math.min(8.0, p.accuracy_m * 0.35)) : 2.5;
+        if (step < minStep && spd < 0.5) {
+          filtered++;
+          continue;
+        }
+        accepted.push(p);
+        meters += step;
+        if (dt > 0 && dt <= 30 && (spd >= 0.5 || step >= minStep)) {
+          movingSec += dt;
+        }
+        speedMps = p.speed_mps >= 0 && p.speed_mps <= 11.5 ? p.speed_mps : spd;
+        last = p;
+      }
+
+      const km = meters / 1000;
+      const pace = km >= 0.01 && movingSec > 0 ? movingSec / km : 0;
+      return { accepted, filtered, distanceKm: km, movingSec, paceSecPerKm: pace, speedMps };
+    }
+
+    function buildGpxXml(run) {
+      const ptsXml = (run.points || [])
+        .map((p) => {
+          const ele = p.altitude_m != null ? `\n        <ele>${Number(p.altitude_m).toFixed(1)}</ele>` : "";
+          const ts = new Date(p.timestamp_ms || Date.now()).toISOString();
+          return `      <trkpt lat="${p.lat.toFixed(7)}" lon="${p.lon.toFixed(7)}">${ele}\n        <time>${ts}</time>\n      </trkpt>`;
+        })
+        .join("\n");
+      return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="VietRace365 Mobile" xmlns="http://www.topografix.com/GPX/1/1">\n  <trk><name>${run.run_date} (${Number(run.distance_km).toFixed(2)} km)</name><trkseg>\n${ptsXml}\n  </trkseg></trk>\n</gpx>`;
+    }
+
+    function showNote(elId, msg, type = "") {
+      const el = $(elId);
+      el.textContent = msg;
+      el.className = `note ${type}`;
+    }
+
+    function hideNote(elId) {
+      $(elId).className = "note hidden";
+    }
+
+    // Optional Leaflet loader (graceful if offline)
+    let map = null;
+    let poly = null;
+    let marker = null;
+    function tryLoadLeaflet() {
+      if (window.L) { initMap(); return; }
+      if (!navigator.onLine) return;
+      const css = document.createElement("link");
+      css.rel = "stylesheet";
+      css.href = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css";
+      document.head.appendChild(css);
+      const s = document.createElement("script");
+      s.src = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js";
+      s.onload = initMap;
+      document.head.appendChild(s);
+    }
+
+    function initMap() {
+      if (!window.L || map) return;
+      const fb = $("m-map-fallback");
+      if (fb) fb.remove();
+      map = L.map("m-map", { zoomControl: true }).setView([10.7769, 106.7009], 15);
+      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19 }).addTo(map);
+      poly = L.polyline([], { color: "#22c55e", weight: 5 }).addTo(map);
+      updateMapPoints();
+    }
+
+    function updateMapPoints() {
+      if (!map || !poly) return;
+      const ev = evaluateLocalTrack(activeState.points);
+      const latlngs = ev.accepted.map((p) => [p.lat, p.lon]);
+      poly.setLatLngs(latlngs);
+      if (latlngs.length > 0) {
+        const last = latlngs[latlngs.length - 1];
+        if (!marker) {
+          marker = L.circleMarker(last, { radius: 7, color: "#fff", weight: 2, fillColor: "#38bdf8", fillOpacity: 1 }).addTo(map);
+        } else {
+          marker.setLatLng(last);
+        }
+        map.panTo(last, { animate: true });
+      }
+    }
+
+    // Active run state (persisted in localStorage so accidental reload never loses GPS data)
+    let activeState = { status: "idle", sessionId: null, points: [], unsynced: [] };
+    let watchId = null;
+    let wakeLock = null;
+    let serverOnline = false;
+
+    function loadActiveState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_ACTIVE);
+        if (raw) activeState = JSON.parse(raw);
+      } catch (_) {}
+    }
+
+    function saveActiveState() {
+      try { localStorage.setItem(STORAGE_ACTIVE, JSON.stringify(activeState)); } catch (_) {}
+    }
+
+    function renderActiveHud() {
+      const ev = evaluateLocalTrack(activeState.points);
+      $("m-dist").innerHTML = `${ev.distanceKm.toFixed(2)} <span>km</span>`;
+      $("m-time").textContent = formatTime(ev.movingSec);
+      $("m-pace").textContent = formatPace(ev.paceSecPerKm);
+      $("m-speed").textContent = `${(ev.speedMps * 3.6).toFixed(1)} km/h`;
+      $("m-pts").textContent = `${ev.accepted.length} điểm · ${ev.filtered} lọc nhiễu`;
+
+      const isActive = activeState.status === "active";
+      const isPaused = activeState.status === "paused";
+      const hasRun = isActive || isPaused;
+
+      $("btn-start").classList.toggle("hidden", hasRun);
+      $("btn-pause").classList.toggle("hidden", !isActive);
+      $("btn-resume").classList.toggle("hidden", !isPaused);
+      $("btn-finish").classList.toggle("hidden", !hasRun);
+      $("btn-discard").classList.toggle("hidden", !hasRun);
+
+      const sig = $("m-sig");
+      if (isActive) { sig.textContent = "GPS: Đang ghi trực tiếp"; sig.className = "sig-badge live"; }
+      else if (isPaused) { sig.textContent = "GPS: Tạm dừng"; sig.className = "sig-badge warn"; }
+      else { sig.textContent = "GPS: Sẵn sàng"; sig.className = "sig-badge"; }
+
+      updateMapPoints();
+    }
+
+    async function apiCall(path, options = {}) {
+      const base = getServerBase();
+      if (!base) throw new Error("Chưa cấu hình URL Server");
+      const resp = await fetch(base + path, options);
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+      return data;
+    }
+
+    async function checkServerConnection() {
+      const base = getServerBase();
+      const pill = $("conn-pill");
+      if (!base) {
+        serverOnline = false;
+        pill.textContent = "Chế độ Ngoại tuyến";
+        pill.className = "conn-pill offline";
+        return false;
+      }
+      try {
+        await apiCall("/api/config");
+        serverOnline = true;
+        pill.textContent = "Đã nối Server";
+        pill.className = "conn-pill ok";
+        return true;
+      } catch (_) {
+        serverOnline = false;
+        pill.textContent = "Offline (Lưu trên máy)";
+        pill.className = "conn-pill offline";
+        return false;
+      }
+    }
+
+    async function syncPendingPoints() {
+      if (!activeState.sessionId || activeState.status !== "active" || !activeState.unsynced.length) return;
+      const batch = activeState.unsynced.slice();
+      try {
+        await apiCall(`/api/gps/sessions/${encodeURIComponent(activeState.sessionId)}/points`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ points: batch }),
+        });
+        activeState.unsynced = activeState.unsynced.slice(batch.length);
+        saveActiveState();
+      } catch (_) {}
+    }
+
+    async function startWatch() {
+      if ("wakeLock" in navigator && !wakeLock) {
+        try { wakeLock = await navigator.wakeLock.request("screen"); } catch (_) {}
+      }
+      if (!("geolocation" in navigator)) {
+        showNote("m-feedback", "Thiết bị không hỗ trợ Web Geolocation.", "err");
+        return;
+      }
+      if (watchId !== null) return;
+      watchId = navigator.geolocation.watchPosition(
+        (pos) => {
+          if (activeState.status !== "active") return;
+          const pt = {
+            lat: pos.coords.latitude,
+            lon: pos.coords.longitude,
+            altitude_m: pos.coords.altitude,
+            accuracy_m: pos.coords.accuracy || 0,
+            speed_mps: pos.coords.speed != null ? pos.coords.speed : -1,
+            timestamp_ms: pos.timestamp || Date.now(),
+          };
+          activeState.points.push(pt);
+          activeState.unsynced.push(pt);
+          saveActiveState();
+          renderActiveHud();
+          $("m-sig").textContent = `GPS: ±${Math.round(pt.accuracy_m)}m`;
+          syncPendingPoints();
+        },
+        (err) => {
+          showNote("m-feedback", `Lỗi GPS (${err.code}): ${err.message}`, "warn");
+        },
+        { enableHighAccuracy: true, maximumAge: 1000, timeout: 15000 }
+      );
+    }
+
+    async function stopWatch() {
+      if (watchId !== null && "geolocation" in navigator) {
+        navigator.geolocation.clearWatch(watchId);
+        watchId = null;
+      }
+      if (wakeLock) {
+        try { await wakeLock.release(); } catch (_) {}
+        wakeLock = null;
+      }
+    }
+
+    function getLocalRuns() {
+      try { return JSON.parse(localStorage.getItem(STORAGE_LOCAL_RUNS) || "[]"); } catch (_) { return []; }
+    }
+
+    function saveLocalRuns(list) {
+      try { localStorage.setItem(STORAGE_LOCAL_RUNS, JSON.stringify(list)); } catch (_) {}
+    }
+
+    async function renderHistory() {
+      const container = $("history-list");
+      const localRuns = getLocalRuns();
+      let serverRuns = [];
+      const online = await checkServerConnection();
+      if (online) {
+        try {
+          const res = await apiCall(`/api/runs?date=${encodeURIComponent(todayIso())}`);
+          serverRuns = res.runs || [];
+        } catch (_) {}
+      }
+
+      $("history-subtitle").textContent = online
+        ? `${serverRuns.length} buổi trên Server · ${localRuns.length} bản lưu trên máy`
+        : `Ngoại tuyến · ${localRuns.length} buổi lưu trên điện thoại`;
+
+      let html = "";
+      for (const lr of localRuns) {
+        html += `
+          <div class="run-item">
+            <div class="run-top">
+              <div>
+                <strong>${formatDmy(lr.run_date)}</strong>
+                <div class="run-meta">📱 Lưu trên máy · ${formatTime(lr.moving_sec)} · Pace ${formatPace(lr.pace_sec)}/km</div>
+              </div>
+              <div class="run-km">${Number(lr.distance_km).toFixed(2)} km</div>
+            </div>
+            <div class="run-actions">
+              <button class="btn btn-ghost btn-sm" data-dl-local="${lr.local_id}">⬇ Tải .GPX</button>
+              ${online && !lr.synced ? `<button class="btn btn-primary btn-sm" data-sync-local="${lr.local_id}">☁️ Đẩy lên Server</button>` : ""}
+              <button class="btn btn-red btn-sm" data-del-local="${lr.local_id}">Xoá</button>
+            </div>
+          </div>`;
+      }
+
+      for (const r of serverRuns) {
+        html += `
+          <div class="run-item">
+            <div class="run-top">
+              <div>
+                <strong>#${r.id} · ${formatDmy(r.run_date)}</strong>
+                <div class="run-meta">${r.has_gps ? "🏃 GPS Server" : r.image_hash ? "📸 Ảnh OCR" : "✍️ Thủ công"}</div>
+              </div>
+              <div class="run-km">${Number(r.distance_km).toFixed(2)} km</div>
+            </div>
+            ${r.has_gps ? `<div class="run-actions"><a class="btn btn-ghost btn-sm" style="text-decoration:none;" href="${getServerBase()}/api/gps/sessions/${encodeURIComponent(r.gps_session_id)}/gpx" download>⬇ Tải .GPX</a></div>` : ""}
+          </div>`;
+      }
+
+      container.innerHTML = html || `<div class="card"><p class="run-meta" style="text-align:center;">Chưa có buổi chạy nào.</p></div>`;
+
+      container.querySelectorAll("[data-dl-local]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const item = getLocalRuns().find((x) => x.local_id === btn.getAttribute("data-dl-local"));
+          if (!item) return;
+          const blob = new Blob([buildGpxXml(item)], { type: "application/gpx+xml" });
+          const a = document.createElement("a");
+          a.href = URL.createObjectURL(blob);
+          a.download = `vietrace-${item.run_date}-${item.local_id}.gpx`;
+          a.click();
+        });
+      });
+
+      container.querySelectorAll("[data-sync-local]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const runs = getLocalRuns();
+          const item = runs.find((x) => x.local_id === btn.getAttribute("data-sync-local"));
+          if (!item) return;
+          try {
+            await apiCall("/api/gps/import-gpx", {
+              method: "POST",
+              headers: { "Content-Type": "application/gpx+xml" },
+              body: buildGpxXml(item),
+            });
+            item.synced = true;
+            saveLocalRuns(runs);
+            renderHistory();
+          } catch (err) {
+            alert("Đồng bộ thất bại: " + err.message);
+          }
+        });
+      });
+
+      container.querySelectorAll("[data-del-local]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const id = btn.getAttribute("data-del-local");
+          saveLocalRuns(getLocalRuns().filter((x) => x.local_id !== id));
+          renderHistory();
+        });
+      });
+    }
+
+    function updateSettingsUrls() {
+      const base = getServerBase() || "https://YOUR-TUNNEL.trycloudflare.com";
+      $("url-owntracks").textContent = `${base}/api/gps/owntracks`;
+      $("url-gpslogger").textContent = `${base}/api/gps/gpslogger?lat=%LAT&lon=%LON&acc=%ACC&alt=%ALT&spd=%SPD&time=%TIME`;
+    }
+
+    function bindUi() {
+      document.querySelectorAll(".nav-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const target = btn.getAttribute("data-tab");
+          document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b === btn));
+          document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${target}`));
+          if (target === "run" && map) setTimeout(() => map.invalidateSize(), 60);
+          if (target === "history") renderHistory();
+          if (target === "settings") updateSettingsUrls();
+        });
+      });
+
+      $("btn-start").addEventListener("click", async () => {
+        hideNote("m-feedback");
+        activeState = { status: "active", sessionId: null, points: [], unsynced: [] };
+        if (await checkServerConnection()) {
+          try {
+            const res = await apiCall("/api/gps/sessions", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ source: "mobile_web" }),
+            });
+            activeState.sessionId = res.session.id;
+          } catch (_) {}
+        }
+        saveActiveState();
+        renderActiveHud();
+        await startWatch();
+      });
+
+      $("btn-pause").addEventListener("click", async () => {
+        activeState.status = "paused";
+        saveActiveState();
+        await stopWatch();
+        if (activeState.sessionId) {
+          await apiCall(`/api/gps/sessions/${encodeURIComponent(activeState.sessionId)}/pause`, { method: "POST" }).catch(() => {});
+        }
+        renderActiveHud();
+      });
+
+      $("btn-resume").addEventListener("click", async () => {
+        activeState.status = "active";
+        saveActiveState();
+        if (activeState.sessionId) {
+          await apiCall(`/api/gps/sessions/${encodeURIComponent(activeState.sessionId)}/resume`, { method: "POST" }).catch(() => {});
+        }
+        renderActiveHud();
+        await startWatch();
+      });
+
+      $("btn-finish").addEventListener("click", async () => {
+        const ev = evaluateLocalTrack(activeState.points);
+        if (ev.distanceKm < 0.01) {
+          showNote("m-feedback", "Quãng đường hợp lệ < 0.01 km, hãy di chuyển thêm trước khi lưu.", "warn");
+          return;
+        }
+        await stopWatch();
+
+        let syncedToServer = false;
+        if (activeState.sessionId) {
+          await syncPendingPoints();
+          try {
+            await apiCall(`/api/gps/sessions/${encodeURIComponent(activeState.sessionId)}/finish`, { method: "POST" });
+            syncedToServer = true;
+          } catch (_) {}
+        } else if (await checkServerConnection()) {
+          try {
+            const gpx = buildGpxXml({ run_date: todayIso(), distance_km: ev.distanceKm, points: ev.accepted });
+            await apiCall("/api/gps/import-gpx", { method: "POST", headers: { "Content-Type": "application/gpx+xml" }, body: gpx });
+            syncedToServer = true;
+          } catch (_) {}
+        }
+
+        if (!syncedToServer) {
+          const localRuns = getLocalRuns();
+          localRuns.unshift({
+            local_id: String(Date.now()),
+            run_date: todayIso(),
+            distance_km: Number(ev.distanceKm.toFixed(2)),
+            moving_sec: ev.movingSec,
+            pace_sec: ev.paceSecPerKm,
+            points: ev.accepted,
+            synced: false,
+          });
+          saveLocalRuns(localRuns);
+          showNote("m-feedback", `Đã lưu ${ev.distanceKm.toFixed(2)} km trên máy (đồng bộ lên Server ở tab Lịch sử khi có mạng).`, "ok");
+        } else {
+          showNote("m-feedback", `🏁 Đã lưu ${ev.distanceKm.toFixed(2)} km trực tiếp lên Server!`, "ok");
+        }
+
+        activeState = { status: "idle", sessionId: null, points: [], unsynced: [] };
+        saveActiveState();
+        renderActiveHud();
+      });
+
+      $("btn-discard").addEventListener("click", async () => {
+        if (!window.confirm("Huỷ bỏ buổi chạy GPS hiện tại?")) return;
+        await stopWatch();
+        if (activeState.sessionId) {
+          await apiCall(`/api/gps/sessions/${encodeURIComponent(activeState.sessionId)}`, { method: "DELETE" }).catch(() => {});
+        }
+        activeState = { status: "idle", sessionId: null, points: [], unsynced: [] };
+        saveActiveState();
+        renderActiveHud();
+      });
+
+      $("btn-refresh-history").addEventListener("click", renderHistory);
+
+      $("cfg-server-url").value = localStorage.getItem(STORAGE_SERVER) || "";
+      $("btn-save-server").addEventListener("click", async () => {
+        localStorage.setItem(STORAGE_SERVER, $("cfg-server-url").value.trim().replace(/\/+$/, ""));
+        updateSettingsUrls();
+        const ok = await checkServerConnection();
+        showNote("cfg-test-msg", ok ? "✅ Đã kết nối thành công tới C++ Server!" : "❌ Không kết nối được Server. Kiểm tra lại URL & tunnel.", ok ? "ok" : "err");
+      });
+      $("btn-clear-server").addEventListener("click", async () => {
+        localStorage.removeItem(STORAGE_SERVER);
+        $("cfg-server-url").value = "";
+        updateSettingsUrls();
+        await checkServerConnection();
+        hideNote("cfg-test-msg");
+      });
+    }
+
+    function updateClock() {
+      const now = new Date();
+      const dmy = `${String(now.getDate()).padStart(2, "0")}/${String(now.getMonth() + 1).padStart(2, "0")}/${now.getFullYear()}`;
+      const hms = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}:${String(now.getSeconds()).padStart(2, "0")}`;
+      $("clock-text").textContent = `${dmy} · ${hms}`;
+    }
+
+    document.addEventListener("DOMContentLoaded", async () => {
+      updateClock();
+      setInterval(updateClock, 1000);
+      if (window.location.protocol === "http:" && window.location.hostname !== "127.0.0.1" && window.location.hostname !== "localhost") {
+        $("https-warning").classList.remove("hidden");
+      }
+      loadActiveState();
+      tryLoadLeaflet();
+      bindUi();
+      renderActiveHud();
+      await checkServerConnection();
+      if (activeState.status === "active") {
+        await startWatch();
+      }
+    });
+  })();
+  </script>
+</body>
+</html>
