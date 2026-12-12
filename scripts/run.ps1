@@ -7,6 +7,11 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+$repoRoot = Split-Path -Path $PSScriptRoot -Parent
+Push-Location $repoRoot
+$worker = $null
+
+try {
 Write-Host "Ensuring C++ server is up to date..." -ForegroundColor Cyan
 mingw32-make server
 if ($LASTEXITCODE -ne 0) {
@@ -40,15 +45,15 @@ $lanIp = (Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
 Write-Host "Starting C++ HTTP Server:" -ForegroundColor Green
 Write-Host "  PC Dashboard : http://127.0.0.1:$Port" -ForegroundColor Green
 if ($lanIp) {
-    Write-Host "  LAN Mobile   : http://${lanIp}:$Port/mobile.html  (for phone GPS, use .\tunnel.ps1 for HTTPS)" -ForegroundColor Cyan
+    Write-Host "  LAN Mobile   : http://${lanIp}:$Port  (for phone GPS, use .\scripts\tunnel.ps1 or GitHub Pages HTTPS)" -ForegroundColor Cyan
 }
 Write-Host "Press Ctrl+C to stop both services." -ForegroundColor DarkGray
 
-try {
-    & ".\build\vietrace_server.exe" --host 0.0.0.0 --port $Port --ocr-port $OcrPort
+& ".\build\vietrace_server.exe" --host 0.0.0.0 --port $Port --ocr-port $OcrPort
 } finally {
     if ($worker -and -not $worker.HasExited) {
         Stop-Process -Id $worker.Id -Force -ErrorAction SilentlyContinue
     }
+    Pop-Location
     Write-Host "Stopped all services." -ForegroundColor Cyan
 }

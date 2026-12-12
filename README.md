@@ -7,10 +7,9 @@ Hệ thống theo dõi mục tiêu chạy bộ tích hợp trích xuất tự đ
 ## 1. Tính năng nổi bật
 
 - **Đo chạy bộ GPS trực tiếp đa thiết bị (thay thế hoàn toàn VietRace365):**
-  - **Chạy GPS trên Web PWA (Android / iOS / Desktop):** Tab **🏃 Chạy GPS** tích hợp bản đồ **OpenStreetMap + Leaflet**, hiển thị trực tiếp quãng đường, thời gian chạy, pace trung bình, lọc nhiễu GPS đa tầng (chặn sai số `> 35m`, rung lắc khi đứng yên, nhảy điểm/xe máy `> 41.4 km/h`), hàng đợi offline `localStorage` tự đồng bộ khi có mạng lại, và cài được ra màn hình chính như ứng dụng thật (`manifest.json` + `sw.js`).
+  - **Chạy GPS trên Web PWA thống nhất (Android / iOS / Desktop):** Mở trực tiếp bản Web dùng chung tại **https://nghia07-exe.github.io/vietrace-tracker/** (HTTPS sẵn cho GPS điện thoại, không cần mở máy tính) hoặc chạy cục bộ qua C++ Server. Tab **🏃 Chạy GPS** tích hợp bản đồ **OpenStreetMap + Leaflet** với chấm xanh trực tiếp, nút **🎯 Định vị tôi**, bấm giờ từng giây, lọc nhiễu GPS đa tầng (chặn sai số `> 65m`, rung lắc khi đứng yên, tốc độ bất thường `> 41.4 km/h`), hàng đợi offline `localStorage` và cài ra màn hình chính như app (`manifest.json` + `sw.js`).
   - **Chạy tắt màn hình trên Android & iOS:**
-    - Hỗ trợ sẵn Webhook cho **OwnTracks** (iOS & Android) và **GPSLogger** (Android) gửi toạ độ chạy nền khi khoá máy bỏ túi về server qua HTTPS Tunnel (`.\tunnel.ps1`).
-    - Kèm sẵn gói **Capacitor Native (`mobile/`)** dùng `@capacitor-community/background-geolocation` (Foreground Service) để build thành file `.apk` Android / app iOS độc lập.
+    - Hỗ trợ sẵn Webhook cho **OwnTracks** (iOS & Android) và **GPSLogger** (Android) gửi toạ độ chạy nền khi khoá máy bỏ túi về server qua HTTPS Tunnel (`.\scripts\tunnel.ps1`).
   - **Bằng chứng tuyến đường & GPX 1.1:** Xem lại bản đồ đường chạy, chỉ số leo cao, splits từng km (`🗺️ Xem bản đồ`), nhập/xuất chuẩn `.gpx`.
 - **Cấu hình mục tiêu linh hoạt theo thời gian thực:**
   - Không khoá cứng ở `14 ngày / 28 km` — tuỳ chọn tự do **số ngày (`1 – 366` ngày)**, **mục tiêu tổng km (`0.1 – 10.000` km)** và **ngày bắt đầu** ngay trên giao diện Web hoặc CLI.
@@ -74,7 +73,8 @@ Hệ thống theo dõi mục tiêu chạy bộ tích hợp trích xuất tự đ
 2. **Python 3.10+** (cho `worker/ocr_worker.py` và script kiểm thử).
 
 ### Cài đặt thư viện Python & Gemini API Key
-> **Lưu ý:** Nếu chưa có API Key, bạn vẫn chạy thử được **100% tính năng** bằng chế độ giả lập `.\run.ps1 -Mock`.
+> **Lưu ý:** Nếu chưa có API Key, bạn vẫn chạy thử được **100% tính năng** bằng chế độ giả lập `.\scripts\run.ps1 -Mock`.
+> Nếu dùng bản Web trên **GitHub Pages** (không cần bật PC), chỉ cần vào **⚙️ Tuỳ chỉnh** → dán **Gemini API Key** 1 lần duy nhất (lưu cục bộ trong `localStorage` trình duyệt, không đẩy lên GitHub).
 
 Để dùng tính năng đọc ảnh thật qua **Gemini Flash**:
 1. Lấy API Key miễn phí tại **Google AI Studio** (https://aistudio.google.com/apikey).
@@ -93,25 +93,29 @@ Hệ thống theo dõi mục tiêu chạy bộ tích hợp trích xuất tự đ
 
 ## 4. Hướng dẫn Build & Chạy ứng dụng
 
-### Cách 1: Khởi chạy nhanh bằng 1 lệnh (`run.ps1`)
-Script `run.ps1` **luôn tự động biên dịch lại** `vietrace_server.exe` để đảm bảo bản chạy là mới nhất, bật ngầm Python OCR Worker và chạy C++ HTTP Server trên `0.0.0.0`:
+### Cách 1: Dùng trực tiếp qua GitHub Pages (Không cần bật máy tính)
+- Mở **https://nghia07-exe.github.io/vietrace-tracker/** trên điện thoại (Android/iOS) hoặc máy tính.
+- Bấm **Thêm vào Màn hình chính** để cài thành ứng dụng PWA (đo GPS trực tiếp, lưu lịch sử cục bộ, hỗ trợ đọc ảnh Gemini Flash bằng API Key nhập 1 lần trong **⚙️ Tuỳ chỉnh**).
+
+### Cách 2: Khởi chạy C++ Server cục bộ bằng 1 lệnh (`scripts/run.ps1`)
+Script `scripts/run.ps1` **luôn tự động biên dịch lại** `vietrace_server.exe` để đảm bảo bản chạy là mới nhất, bật ngầm Python OCR Worker và chạy C++ HTTP Server trên `0.0.0.0`:
 
 ```powershell
 # Chạy với Gemini Flash OCR thật (cần đặt $env:GEMINI_API_KEY trước)
-.\run.ps1
+.\scripts\run.ps1
 
 # Hoặc chạy ở chế độ Mock OCR (offline, không cần API key)
-.\run.ps1 -Mock
+.\scripts\run.ps1 -Mock
 
 # Đổi cổng tuỳ ý (mặc định Web: 8080, OCR Worker: 9001)
-.\run.ps1 -Port 8080 -OcrPort 9001
+.\scripts\run.ps1 -Port 8080 -OcrPort 9001
 ```
 - Trên máy tính mở: **http://127.0.0.1:8080**
-- Trên điện thoại (giao diện app riêng **1 file HTML tự chứa** `web/mobile.html`): chạy thêm `.\tunnel.ps1` rồi mở `https://....trycloudflare.com/mobile.html` bằng Chrome/Safari và bấm **Thêm vào Màn hình chính** (hỗ trợ cả chạy ngoại tuyến lưu trên máy, xuất `.gpx` và đẩy đồng bộ lên Server).
+- Để truy cập C++ Server từ điện thoại qua mạng 4G: chạy thêm `.\scripts\tunnel.ps1` rồi mở link `https://....trycloudflare.com`.
 
 ---
 
-### Cách 2: Build thủ công bằng `mingw32-make` & chạy riêng từng thành phần
+### Cách 3: Build thủ công bằng `mingw32-make` & chạy riêng từng thành phần
 
 ```powershell
 # Build cả CLI và HTTP Server (ra thư mục build/)
@@ -132,7 +136,7 @@ python worker/ocr_worker.py --port 9001          # thêm --mock nếu chạy off
 
 ---
 
-### Cách 3: Sử dụng công cụ dòng lệnh (CLI)
+### Cách 4: Sử dụng công cụ dòng lệnh (CLI)
 
 ```powershell
 # Xem hoặc cập nhật cấu hình mục tiêu linh hoạt
@@ -306,14 +310,14 @@ Xác nhận và lưu buổi chạy vào SQLite (đồng thời chuyển ảnh t�
 - `POST /api/gps/owntracks`: Webhook chuẩn **OwnTracks (iOS & Android)** để ghi GPS khi tắt màn hình.
 - `GET` / `POST /api/gps/gpslogger`: Webhook chuẩn **GPSLogger (Android)** (`?lat=%LAT&lon=%LON&acc=%ACC&alt=%ALT&spd=%SPD&time=%TIME`).
 
-### 6.9. Chạy ngoài mạng 4G bằng HTTPS Tunnel (`tunnel.ps1`)
-Để điện thoại ngoài đường dùng **PWA GPS**, **OwnTracks** hoặc **GPSLogger** gửi dữ liệu trực tiếp về C++ Server trên máy tính:
+### 6.9. Chạy ngoài mạng 4G bằng HTTPS Tunnel (`scripts/tunnel.ps1`)
+Để điện thoại ngoài đường dùng **OwnTracks**, **GPSLogger** hoặc đồng bộ trực tiếp về C++ Server trên máy tính:
 ```powershell
 # Cửa sổ 1: Chạy OCR Worker + C++ Server
-.\run.ps1 -Mock
+.\scripts\run.ps1 -Mock
 
 # Cửa sổ 2: Mở HTTPS Quick Tunnel miễn phí (tự cài cloudflared nếu chưa có)
-.\tunnel.ps1
+.\scripts\tunnel.ps1
 ```
 Mở đường dẫn `https://....trycloudflare.com` trên điện thoại Android/iOS và bấm **Thêm vào Màn hình chính**.
 
@@ -356,23 +360,32 @@ python tests/test_gps_api.py http://127.0.0.1:8080
 
 ```text
 vietrace_tracker/
+├── .github/workflows/pages.yml  # GitHub Actions tự động deploy web/ lên GitHub Pages
 ├── Makefile                     # Kịch bản build C++17 (CLI, Server, Tests)
 ├── README.md                    # Tài liệu hướng dẫn & đặc tả API
-├── vietrace365_tracker.md       # Bản thiết kế kiến trúc gốc
 ├── config.json                  # Cấu hình mục tiêu & cổng mạng
-├── run.ps1                      # Script khởi chạy nhanh Worker + Server
+├── docs/
+│   └── vietrace365_tracker.md   # Bản thiết kế kiến trúc gốc
+├── scripts/
+│   ├── run.ps1                  # Script khởi chạy nhanh Worker + Server
+│   └── tunnel.ps1               # Script mở HTTPS Quick Tunnel (cloudflared)
 ├── third_party/nlohmann/        # Single-header JSON cho C++
 ├── include/
 │   ├── domain/                  # Date, RunRecord, ChallengeStats
 │   ├── core/                    # IChallengeRule, BiWeeklyGoalRule, FlexibleCycleRule,
 │   │                            # IRunRepository, IImageExtractor, TrackerService
-│   ├── storage/                 # CsvRunRepository, SqliteRunRepository
+│   ├── gps/                     # GpsTypes, GpsTrackProcessor, GpxCodec,
+│   │                            # IGpsRepository, GpsService
+│   ├── storage/                 # CsvRunRepository, SqliteRunRepository,
+│   │                            # SqliteGpsRepository, ImageStore
 │   ├── net/                     # WinsockGuard, TcpSocket, SocketOcrClient,
 │   │                            # HttpTypes, HttpParser, HttpServer
 │   └── util/                    # Sha256
 ├── src/                         # Mã nguồn cài đặt C++ (.cpp), main_cli, main_server
 ├── worker/                      # ocr_worker.py & requirements.txt (Gemini Flash)
-├── web/                         # index.html, style.css, app.js (Chart.js Dashboard)
-├── tests/                       # test_part1.cpp, test_part2.cpp, test_part3.cpp, test_http_api.py
-└── data/                        # Dữ liệu SQLite / CSV sinh ra khi chạy (gitignored)
+├── web/                         # Unified Web PWA (index.html, style.css, app.js,
+│                                # manifest.json, sw.js, icon.svg)
+├── tests/                       # test_part1..3.cpp, test_gps.cpp,
+│                                # test_http_api.py, test_gps_api.py
+└── data/                        # Dữ liệu SQLite / CSV / ảnh bằng chứng (gitignored)
 ```
