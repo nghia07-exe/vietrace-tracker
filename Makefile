@@ -13,7 +13,11 @@ CORE_SRCS := \
 	src/storage/CsvRunRepository.cpp \
 	src/storage/SqliteRunRepository.cpp \
 	src/storage/ImageStore.cpp \
-	src/core/TrackerService.cpp
+	src/core/TrackerService.cpp \
+	src/gps/GpsTrackProcessor.cpp \
+	src/gps/GpxCodec.cpp \
+	src/storage/SqliteGpsRepository.cpp \
+	src/gps/GpsService.cpp
 
 NET_SRCS := \
 	src/net/TcpSocket.cpp \
@@ -27,7 +31,7 @@ CORE_OBJS := $(patsubst src/%.cpp,$(OBJ_DIR)/%.o,$(CORE_SRCS))
 NET_OBJS := $(patsubst src/%.cpp,$(OBJ_DIR)/%.o,$(NET_SRCS))
 HTTP_OBJS := $(patsubst src/%.cpp,$(OBJ_DIR)/%.o,$(HTTP_SRCS))
 
-.PHONY: all cli server test-part1 test-part2 test-part3 clean
+.PHONY: all cli server test-part1 test-part2 test-part3 test-gps clean
 
 all: cli server
 
@@ -54,6 +58,11 @@ test-part3: $(CORE_OBJS) tests/test_part3.cpp
 	@python -c "import os; os.makedirs('$(BUILD_DIR)', exist_ok=True)"
 	$(CXX) $(CXXFLAGS) $(CORE_OBJS) tests/test_part3.cpp -o $(BUILD_DIR)/test_part3.exe $(LDFLAGS)
 	./$(BUILD_DIR)/test_part3.exe
+
+test-gps: $(CORE_OBJS) tests/test_gps.cpp
+	@python -c "import os; os.makedirs('$(BUILD_DIR)', exist_ok=True)"
+	$(CXX) $(CXXFLAGS) $(CORE_OBJS) tests/test_gps.cpp -o $(BUILD_DIR)/test_gps.exe $(LDFLAGS)
+	./$(BUILD_DIR)/test_gps.exe
 
 clean:
 	@python -c "import shutil, os; shutil.rmtree('$(BUILD_DIR)', ignore_errors=True)"

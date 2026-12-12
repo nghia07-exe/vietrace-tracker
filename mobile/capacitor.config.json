@@ -1,0 +1,10 @@
+{
+  "appId": "com.vietrace365.tracker",
+  "appName": "VietRace365 Tracker",
+  "webDir": "../web",
+  "bundledWebRuntime": false,
+  "server": {
+    "androidScheme": "https",
+    "cleartext": true
+  }
+}

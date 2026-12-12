@@ -536,6 +536,105 @@
     $("modal-image").src = "";
   }
 
+  let routeModalMap = null;
+  let routeModalLayer = null;
+
+  function formatDurationMMSS(totalSec) {
+    const s = Math.max(0, Math.round(Number(totalSec) || 0));
+    const hrs = Math.floor(s / 3600);
+    const mins = Math.floor((s % 3600) / 60);
+    const secs = s % 60;
+    if (hrs > 0) {
+      return `${hrs}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+    }
+    return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+  }
+
+  function formatPace(secPerKm) {
+    if (!secPerKm || !Number.isFinite(secPerKm) || secPerKm <= 0) return "--:--";
+    const total = Math.round(secPerKm);
+    const m = Math.floor(total / 60);
+    const s = total % 60;
+    return `${m}:${String(s).padStart(2, "0")}`;
+  }
+
+  async function openRouteModal(run) {
+    try {
+      const detail = await apiFetch(`/api/gps/sessions/${encodeURIComponent(run.gps_session_id)}`);
+      const sess = detail.session;
+      $("route-modal-title").textContent = `Tuyến đường GPS #${run.id} (${sess.source})`;
+      $("route-modal-meta").textContent =
+        `${formatDmy(run.run_date)} · ${Number(sess.distance_km).toFixed(2)} km · ` +
+        `Chạy ${formatDurationMMSS(sess.moving_seconds)} · Pace TB ${formatPace(sess.avg_pace_sec_per_km)} /km · ` +
+        `Leo cao +${Number(sess.elevation_gain_m || 0).toFixed(0)} m`;
+
+      const gpxLink = $("btn-download-gpx");
+      gpxLink.href = `/api/gps/sessions/${encodeURIComponent(sess.id)}/gpx`;
+      gpxLink.setAttribute("download", `vietrace-${run.run_date}-${sess.id}.gpx`);
+
+      const splitsWrap = $("route-splits-wrap");
+      if (detail.splits && detail.splits.length) {
+        splitsWrap.innerHTML = detail.splits
+          .map(
+            (sp) =>
+              `<span class="split-pill"><strong>Km ${sp.km}</strong>: ${formatPace(sp.pace_sec_per_km)} /km</span>`
+          )
+          .join("");
+      } else {
+        splitsWrap.innerHTML = `<span class="kpi-sub">Điểm hợp lệ: ${sess.accepted_points} (đã lọc ${sess.filtered_points} điểm nhiễu)</span>`;
+      }
+
+      $("route-modal").classList.remove("hidden");
+
+      if (window.L) {
+        setTimeout(() => {
+          if (!routeModalMap) {
+            routeModalMap = L.map("route-modal-map", { zoomControl: true });
+            L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+              maxZoom: 19,
+              attribution: "© OpenStreetMap",
+            }).addTo(routeModalMap);
+          }
+          if (routeModalLayer) {
+            routeModalLayer.remove();
+            routeModalLayer = null;
+          }
+          routeModalMap.invalidateSize();
+          const latlngs = (detail.points || []).map((p) => [p.lat, p.lon]);
+          if (latlngs.length > 0) {
+            routeModalLayer = L.layerGroup().addTo(routeModalMap);
+            const poly = L.polyline(latlngs, { color: "#38bdf8", weight: 4 }).addTo(routeModalLayer);
+            L.circleMarker(latlngs[0], {
+              radius: 6,
+              color: "#22c55e",
+              fillColor: "#22c55e",
+              fillOpacity: 1,
+            })
+              .bindPopup("Bắt đầu")
+              .addTo(routeModalLayer);
+            L.circleMarker(latlngs[latlngs.length - 1], {
+              radius: 6,
+              color: "#ef4444",
+              fillColor: "#ef4444",
+              fillOpacity: 1,
+            })
+              .bindPopup("Kết thúc")
+              .addTo(routeModalLayer);
+            routeModalMap.fitBounds(poly.getBounds(), { padding: [24, 24] });
+          } else {
+            routeModalMap.setView([10.7769, 106.7009], 13);
+          }
+        }, 60);
+      }
+    } catch (err) {
+      showFeedback(`Không thể tải bản đồ GPS: ${err.message}`, "error");
+    }
+  }
+
+  function closeRouteModal() {
+    $("route-modal").classList.add("hidden");
+  }
+
   function renderRuns(runs) {
     const tbody = $("runs-tbody");
     const realToday = todayIso();
@@ -564,13 +663,16 @@
           agg && agg.count > 1
             ? `<span class="day-sum-tag" title="Cộng dồn nhiều ảnh/buổi trong ngày">Tổng ngày: ${agg.km.toFixed(2)} km (${agg.count} buổi)</span>`
             : "";
-        const sourceHtml = r.image_hash
-          ? `<span class="source-tag">📸 Ảnh OCR</span>${
-              r.has_image
-                ? `<button type="button" class="btn-evidence" data-view-id="${r.id}">🖼️ Xem ảnh</button>`
-                : ""
-            }`
-          : `<span class="source-tag">✍️ Thủ công</span>`;
+        let sourceHtml = `<span class="source-tag">✍️ Thủ công</span>`;
+        if (r.has_gps) {
+          sourceHtml = `<span class="source-tag">🏃 GPS</span><button type="button" class="btn-evidence" data-route-id="${r.id}">🗺️ Xem bản đồ</button>`;
+        } else if (r.image_hash) {
+          sourceHtml = `<span class="source-tag">📸 Ảnh OCR</span>${
+            r.has_image
+              ? `<button type="button" class="btn-evidence" data-view-id="${r.id}">🖼️ Xem ảnh</button>`
+              : ""
+          }`;
+        }
 
         return `
       <tr>
@@ -588,6 +690,13 @@
       })
       .join("");
 
+    tbody.querySelectorAll("[data-route-id]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const run = runsById[btn.getAttribute("data-route-id")];
+        if (run && run.gps_session_id) openRouteModal(run);
+      });
+    });
+
     tbody.querySelectorAll("[data-view-id]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const run = runsById[btn.getAttribute("data-view-id")];
@@ -599,10 +708,12 @@
       btn.addEventListener("click", async () => {
         const id = btn.getAttribute("data-delete-id");
         const run = runsById[id];
-        const msg =
-          run && run.has_image
-            ? `Xoá vĩnh viễn buổi chạy #${id} và tệp ảnh bằng chứng trên ổ đĩa?`
-            : `Xoá vĩnh viễn buổi chạy #${id}?`;
+        let msg = `Xoá vĩnh viễn buổi chạy #${id}?`;
+        if (run && run.has_gps) {
+          msg = `Xoá vĩnh viễn buổi chạy GPS #${id} và toàn bộ tuyến đường trên bản đồ?`;
+        } else if (run && run.has_image) {
+          msg = `Xoá vĩnh viễn buổi chạy #${id} và tệp ảnh bằng chứng trên ổ đĩa?`;
+        }
         if (!window.confirm(msg)) return;
 
         try {
@@ -784,21 +895,26 @@
       }
     });
 
-    // Tabs
-    $("tab-ocr").addEventListener("click", () => {
-      $("tab-ocr").classList.add("active");
-      $("tab-manual").classList.remove("active");
-      $("panel-ocr").classList.remove("hidden");
-      $("manual-form").classList.add("hidden");
-    });
-    $("tab-manual").addEventListener("click", () => {
-      $("tab-manual").classList.add("active");
-      $("tab-ocr").classList.remove("active");
-      $("manual-form").classList.remove("hidden");
-      $("panel-ocr").classList.add("hidden");
-      if (!$("manual-date").value) $("manual-date").value = todayIso();
-      updateDmyHints();
-    });
+    // Tabs (GPS | OCR | Manual)
+    function switchRecordTab(tabName) {
+      $("tab-gps").classList.toggle("active", tabName === "gps");
+      $("tab-ocr").classList.toggle("active", tabName === "ocr");
+      $("tab-manual").classList.toggle("active", tabName === "manual");
+      $("panel-gps").classList.toggle("hidden", tabName !== "gps");
+      $("panel-ocr").classList.toggle("hidden", tabName !== "ocr");
+      $("manual-form").classList.toggle("hidden", tabName !== "manual");
+      if (tabName === "gps" && liveMap) {
+        setTimeout(() => liveMap.invalidateSize(), 50);
+      }
+      if (tabName === "manual") {
+        if (!$("manual-date").value) $("manual-date").value = todayIso();
+        updateDmyHints();
+      }
+    }
+
+    $("tab-gps").addEventListener("click", () => switchRecordTab("gps"));
+    $("tab-ocr").addEventListener("click", () => switchRecordTab("ocr"));
+    $("tab-manual").addEventListener("click", () => switchRecordTab("manual"));
 
     $("btn-manual-today").addEventListener("click", () => {
       $("manual-date").value = todayIso();
@@ -879,11 +995,16 @@
       clearFeedback();
     });
 
-    // Evidence Lightbox modal close
+    // Evidence & Route Modals close
     $("btn-close-modal").addEventListener("click", closeEvidenceModal);
     $("modal-backdrop").addEventListener("click", closeEvidenceModal);
+    $("btn-close-route-modal").addEventListener("click", closeRouteModal);
+    $("route-modal-backdrop").addEventListener("click", closeRouteModal);
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") closeEvidenceModal();
+      if (e.key === "Escape") {
+        closeEvidenceModal();
+        closeRouteModal();
+      }
     });
 
     // Manual save
@@ -918,15 +1039,410 @@
     });
   }
 
+  // ===========================================================================
+  // Live Multi-Device GPS Runner (Web Geolocation + Capacitor + OwnTracks/GPX)
+  // ===========================================================================
+  let liveMap = null;
+  let livePolyline = null;
+  let liveMarker = null;
+  let activeGpsSession = null;
+  let browserWatchId = null;
+  let capacitorWatcherId = null;
+  let wakeLockSentinel = null;
+  let gpsSyncInterval = null;
+  let gpsTimerInterval = null;
+  let pendingPointQueue = [];
+
+  const GPS_QUEUE_KEY = "vietrace_gps_queue_v1";
+
+  function loadGpsQueue() {
+    try {
+      const raw = localStorage.getItem(GPS_QUEUE_KEY);
+      pendingPointQueue = raw ? JSON.parse(raw) : [];
+    } catch (_) {
+      pendingPointQueue = [];
+    }
+  }
+
+  function saveGpsQueue() {
+    try {
+      localStorage.setItem(GPS_QUEUE_KEY, JSON.stringify(pendingPointQueue));
+    } catch (_) {}
+  }
+
+  function initLiveMap() {
+    if (!window.L || liveMap) return;
+    liveMap = L.map("live-gps-map", { zoomControl: true }).setView([10.7769, 106.7009], 15);
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19,
+      attribution: "© OpenStreetMap",
+    }).addTo(liveMap);
+    livePolyline = L.polyline([], { color: "#22c55e", weight: 5 }).addTo(liveMap);
+  }
+
+  function updateGpsUi(detail) {
+    const sess = detail ? detail.session : null;
+    activeGpsSession = sess;
+
+    const isActive = sess && sess.status === "active";
+    const isPaused = sess && sess.status === "paused";
+    const hasSess = Boolean(isActive || isPaused);
+
+    $("btn-gps-start").classList.toggle("hidden", hasSess);
+    $("btn-gps-pause").classList.toggle("hidden", !isActive);
+    $("btn-gps-resume").classList.toggle("hidden", !isPaused);
+    $("btn-gps-finish").classList.toggle("hidden", !hasSess);
+    $("btn-gps-discard").classList.toggle("hidden", !hasSess);
+
+    const sig = $("gps-signal");
+    if (!hasSess) {
+      $("gps-distance").innerHTML = `0.00 <small>km</small>`;
+      $("gps-time").textContent = "00:00";
+      $("gps-pace").innerHTML = `--:-- <small>/km</small>`;
+      $("gps-points-meta").textContent = "0 điểm hợp lệ";
+      sig.textContent = "GPS: Sẵn sàng";
+      sig.className = "gps-signal-pill";
+      if (livePolyline) livePolyline.setLatLngs([]);
+      if (liveMarker) {
+        liveMarker.remove();
+        liveMarker = null;
+      }
+      return;
+    }
+
+    $("gps-distance").innerHTML = `${Number(sess.distance_km).toFixed(2)} <small>km</small>`;
+    $("gps-time").textContent = formatDurationMMSS(sess.moving_seconds);
+    $("gps-pace").innerHTML = `${formatPace(sess.avg_pace_sec_per_km)} <small>/km</small>`;
+    $("gps-points-meta").textContent =
+      `${sess.accepted_points} điểm hợp lệ (lọc ${sess.filtered_points} nhiễu)` +
+      (pendingPointQueue.length ? ` · ${pendingPointQueue.length} chờ đồng bộ` : "");
+
+    sig.textContent = isActive
+      ? `LIVE (${sess.source})`
+      : `TẠM DỪNG (${sess.source})`;
+    sig.className = `gps-signal-pill ${isActive ? "is-live" : "is-warn"}`;
+
+    const pts = (detail.points || []).map((p) => [p.lat, p.lon]);
+    if (liveMap && livePolyline && pts.length > 0) {
+      livePolyline.setLatLngs(pts);
+      const last = pts[pts.length - 1];
+      if (!liveMarker) {
+        liveMarker = L.circleMarker(last, {
+          radius: 7,
+          color: "#ffffff",
+          weight: 2,
+          fillColor: "#38bdf8",
+          fillOpacity: 1,
+        }).addTo(liveMap);
+      } else {
+        liveMarker.setLatLng(last);
+      }
+      liveMap.panTo(last, { animate: true });
+    }
+  }
+
+  async function acquireWakeLock() {
+    if ("wakeLock" in navigator && !wakeLockSentinel) {
+      try {
+        wakeLockSentinel = await navigator.wakeLock.request("screen");
+      } catch (_) {}
+    }
+  }
+
+  async function releaseWakeLock() {
+    if (wakeLockSentinel) {
+      try {
+        await wakeLockSentinel.release();
+      } catch (_) {}
+      wakeLockSentinel = null;
+    }
+  }
+
+  async function flushGpsQueue() {
+    if (!activeGpsSession || activeGpsSession.status !== "active" || !pendingPointQueue.length) {
+      return;
+    }
+    const batch = pendingPointQueue.slice();
+    try {
+      const detail = await apiFetch(
+        `/api/gps/sessions/${encodeURIComponent(activeGpsSession.id)}/points`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ points: batch }),
+        }
+      );
+      pendingPointQueue = pendingPointQueue.slice(batch.length);
+      saveGpsQueue();
+      updateGpsUi(detail);
+    } catch (_) {
+      // Keep buffered offline until connection returns
+    }
+  }
+
+  function handleNewPosition(lat, lon, accuracyM, altitudeM, speedMps, timestampMs) {
+    if (!activeGpsSession || activeGpsSession.status !== "active") return;
+    pendingPointQueue.push({
+      lat,
+      lon,
+      accuracy_m: accuracyM || 0,
+      altitude_m: altitudeM ?? null,
+      speed_mps: speedMps ?? -1,
+      timestamp_ms: timestampMs || Date.now(),
+    });
+    saveGpsQueue();
+    if (accuracyM) {
+      const sig = $("gps-signal");
+      sig.textContent = `LIVE · Sai số ±${Math.round(accuracyM)}m`;
+    }
+    flushGpsQueue();
+  }
+
+  async function startLocationWatch() {
+    const capBg = window.Capacitor?.Plugins?.BackgroundGeolocation;
+    if (capBg) {
+      try {
+        capacitorWatcherId = await capBg.addWatcher(
+          {
+            backgroundTitle: "VietRace365 đang đo GPS",
+            backgroundMessage: "Đang ghi lại hành trình chạy bộ của bạn.",
+            requestPermissions: true,
+            stale: false,
+            distanceFilter: 3,
+          },
+          (loc, err) => {
+            if (err || !loc) return;
+            handleNewPosition(
+              loc.latitude,
+              loc.longitude,
+              loc.accuracy,
+              loc.altitude,
+              loc.speed,
+              loc.time
+            );
+          }
+        );
+        return;
+      } catch (_) {}
+    }
+
+    if (!("geolocation" in navigator)) {
+      showFeedback("Trình duyệt không hỗ trợ GPS. Hãy dùng OwnTracks/GPSLogger hoặc nhập .GPX.", "warn");
+      return;
+    }
+    if (browserWatchId !== null) return;
+    browserWatchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        const c = pos.coords;
+        handleNewPosition(
+          c.latitude,
+          c.longitude,
+          c.accuracy,
+          c.altitude,
+          c.speed,
+          pos.timestamp
+        );
+      },
+      (err) => {
+        $("gps-signal").textContent = `Lỗi GPS: ${err.message}`;
+        $("gps-signal").className = "gps-signal-pill is-warn";
+      },
+      { enableHighAccuracy: true, maximumAge: 1000, timeout: 15000 }
+    );
+  }
+
+  async function stopLocationWatch() {
+    const capBg = window.Capacitor?.Plugins?.BackgroundGeolocation;
+    if (capBg && capacitorWatcherId) {
+      try {
+        await capBg.removeWatcher({ id: capacitorWatcherId });
+      } catch (_) {}
+      capacitorWatcherId = null;
+    }
+    if (browserWatchId !== null && "geolocation" in navigator) {
+      navigator.geolocation.clearWatch(browserWatchId);
+      browserWatchId = null;
+    }
+    await releaseWakeLock();
+  }
+
+  async function pollActiveGpsSession() {
+    try {
+      const data = await apiFetch("/api/gps/sessions/active");
+      if (data.active) {
+        const prevStatus = activeGpsSession ? activeGpsSession.status : null;
+        updateGpsUi(data);
+        if (
+          data.session.source === "web_gps" ||
+          data.session.source === "mobile_app"
+        ) {
+          if (data.session.status === "active" && prevStatus !== "active") {
+            await acquireWakeLock();
+            await startLocationWatch();
+          }
+        }
+      } else if (activeGpsSession) {
+        await stopLocationWatch();
+        updateGpsUi(null);
+      }
+    } catch (_) {}
+  }
+
+  function bindGpsEvents() {
+    const origin = window.location.origin;
+    $("owntracks-url").textContent = `${origin}/api/gps/owntracks`;
+    $("gpslogger-url").textContent =
+      `${origin}/api/gps/gpslogger?lat=%LAT&lon=%LON&acc=%ACC&alt=%ALT&spd=%SPD&time=%TIME`;
+
+    $("btn-toggle-bg-guide").addEventListener("click", () => {
+      $("bg-guide-box").classList.toggle("hidden");
+    });
+
+    $("btn-gps-start").addEventListener("click", async () => {
+      clearFeedback();
+      try {
+        const isNative = Boolean(window.Capacitor?.Plugins?.BackgroundGeolocation);
+        const res = await apiFetch("/api/gps/sessions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ source: isNative ? "mobile_app" : "web_gps" }),
+        });
+        pendingPointQueue = [];
+        saveGpsQueue();
+        updateGpsUi({ session: res.session, points: [], splits: [] });
+        await acquireWakeLock();
+        await startLocationWatch();
+        showFeedback("Đã bắt đầu ghi GPS! Hãy chạy và bấm Kết thúc khi hoàn thành.", "info");
+      } catch (err) {
+        showFeedback(`Không thể bắt đầu GPS: ${err.message}`, "error");
+      }
+    });
+
+    $("btn-gps-pause").addEventListener("click", async () => {
+      if (!activeGpsSession) return;
+      try {
+        await flushGpsQueue();
+        const res = await apiFetch(
+          `/api/gps/sessions/${encodeURIComponent(activeGpsSession.id)}/pause`,
+          { method: "POST" }
+        );
+        await stopLocationWatch();
+        activeGpsSession = res.session;
+        await pollActiveGpsSession();
+      } catch (err) {
+        showFeedback(`Tạm dừng thất bại: ${err.message}`, "error");
+      }
+    });
+
+    $("btn-gps-resume").addEventListener("click", async () => {
+      if (!activeGpsSession) return;
+      try {
+        const res = await apiFetch(
+          `/api/gps/sessions/${encodeURIComponent(activeGpsSession.id)}/resume`,
+          { method: "POST" }
+        );
+        activeGpsSession = res.session;
+        await acquireWakeLock();
+        await startLocationWatch();
+        await pollActiveGpsSession();
+      } catch (err) {
+        showFeedback(`Tiếp tục thất bại: ${err.message}`, "error");
+      }
+    });
+
+    $("btn-gps-finish").addEventListener("click", async () => {
+      if (!activeGpsSession) return;
+      try {
+        await flushGpsQueue();
+        const res = await apiFetch(
+          `/api/gps/sessions/${encodeURIComponent(activeGpsSession.id)}/finish`,
+          { method: "POST" }
+        );
+        await stopLocationWatch();
+        pendingPointQueue = [];
+        saveGpsQueue();
+        updateGpsUi(null);
+        showFeedback(
+          `🏁 Đã lưu buổi chạy GPS: ${Number(res.run.distance_km).toFixed(2)} km!`,
+          "success"
+        );
+        currentCycleDate = res.run.run_date;
+        chartAnchorDate = res.run.run_date;
+        await refreshAll();
+      } catch (err) {
+        showFeedback(`Không thể lưu buổi chạy GPS: ${err.message}`, "error");
+      }
+    });
+
+    $("btn-gps-discard").addEventListener("click", async () => {
+      if (!activeGpsSession) return;
+      if (!window.confirm("Huỷ bỏ buổi chạy GPS hiện tại và xoá toàn bộ toạ độ?")) return;
+      try {
+        await apiFetch(`/api/gps/sessions/${encodeURIComponent(activeGpsSession.id)}`, {
+          method: "DELETE",
+        });
+        await stopLocationWatch();
+        pendingPointQueue = [];
+        saveGpsQueue();
+        updateGpsUi(null);
+        showFeedback("Đã huỷ buổi chạy GPS.", "info");
+      } catch (err) {
+        showFeedback(`Huỷ thất bại: ${err.message}`, "error");
+      }
+    });
+
+    $("gpx-file-input").addEventListener("change", async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      try {
+        const xml = await file.text();
+        const res = await apiFetch("/api/gps/import-gpx", {
+          method: "POST",
+          headers: { "Content-Type": "application/gpx+xml" },
+          body: xml,
+        });
+        showFeedback(
+          `📂 Đã nhập GPX ngày ${formatDmy(res.run.run_date)}: ${Number(res.run.distance_km).toFixed(2)} km!`,
+          "success"
+        );
+        currentCycleDate = res.run.run_date;
+        chartAnchorDate = res.run.run_date;
+        await refreshAll();
+      } catch (err) {
+        showFeedback(`Nhập file GPX thất bại: ${err.message}`, "error");
+      } finally {
+        e.target.value = "";
+      }
+    });
+
+    window.addEventListener("online", flushGpsQueue);
+  }
+
   document.addEventListener("DOMContentLoaded", async () => {
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
+
+    loadGpsQueue();
+    initLiveMap();
+
     tickRealtimeClock();
     setInterval(tickRealtimeClock, 1000);
     syncDateMaxLimits();
 
     $("manual-date").value = todayIso();
     bindEvents();
+    bindGpsEvents();
     await loadInitialConfig();
     updateDmyHints();
     await refreshAll();
+    await pollActiveGpsSession();
+
+    gpsSyncInterval = setInterval(pollActiveGpsSession, 2500);
+    gpsTimerInterval = setInterval(() => {
+      if (activeGpsSession && activeGpsSession.status === "active") {
+        flushGpsQueue();
+      }
+    }, 3000);
   });
 })();

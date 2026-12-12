@@ -6,6 +6,12 @@ Hệ thống theo dõi mục tiêu chạy bộ tích hợp trích xuất tự đ
 
 ## 1. Tính năng nổi bật
 
+- **Đo chạy bộ GPS trực tiếp đa thiết bị (thay thế hoàn toàn VietRace365):**
+  - **Chạy GPS trên Web PWA (Android / iOS / Desktop):** Tab **🏃 Chạy GPS** tích hợp bản đồ **OpenStreetMap + Leaflet**, hiển thị trực tiếp quãng đường, thời gian chạy, pace trung bình, lọc nhiễu GPS đa tầng (chặn sai số `> 35m`, rung lắc khi đứng yên, nhảy điểm/xe máy `> 41.4 km/h`), hàng đợi offline `localStorage` tự đồng bộ khi có mạng lại, và cài được ra màn hình chính như ứng dụng thật (`manifest.json` + `sw.js`).
+  - **Chạy tắt màn hình trên Android & iOS:**
+    - Hỗ trợ sẵn Webhook cho **OwnTracks** (iOS & Android) và **GPSLogger** (Android) gửi toạ độ chạy nền khi khoá máy bỏ túi về server qua HTTPS Tunnel (`.\tunnel.ps1`).
+    - Kèm sẵn gói **Capacitor Native (`mobile/`)** dùng `@capacitor-community/background-geolocation` (Foreground Service) để build thành file `.apk` Android / app iOS độc lập.
+  - **Bằng chứng tuyến đường & GPX 1.1:** Xem lại bản đồ đường chạy, chỉ số leo cao, splits từng km (`🗺️ Xem bản đồ`), nhập/xuất chuẩn `.gpx`.
 - **Cấu hình mục tiêu linh hoạt theo thời gian thực:**
   - Không khoá cứng ở `14 ngày / 28 km` — tuỳ chọn tự do **số ngày (`1 – 366` ngày)**, **mục tiêu tổng km (`0.1 – 10.000` km)** và **ngày bắt đầu** ngay trên giao diện Web hoặc CLI.
   - Hỗ trợ 2 chế độ tính tiến độ:
@@ -287,7 +293,30 @@ Xác nhận và lưu buổi chạy vào SQLite (đồng thời chuyển ảnh t�
 - `DELETE /api/runs/{id}`: Xoá **vĩnh viễn** bản ghi trong SQLite và xoá luôn tệp ảnh bằng chứng trên ổ đĩa (`{ "deleted": true, "id": 1, "image_deleted": true }`).
 - **Response `404 Not Found`:** Không tìm thấy bản ghi hoặc ảnh.
 
-### 6.8. Giao thức nhị phân TCP nội bộ (C++ ↔ Python OCR Worker)
+### 6.8. API Theo dõi GPS trực tiếp, GPX & Webhook tắt màn hình (Android / iOS)
+- `POST /api/gps/sessions`: Bắt đầu phiên chạy GPS mới (`{"source": "web_gps" | "mobile_app"}`).
+- `GET /api/gps/sessions/active`: Lấy phiên đang chạy/tạm dừng kèm danh sách toạ độ & splits theo thời gian thực.
+- `POST /api/gps/sessions/{id}/points`: Đẩy 1 điểm hoặc mảng `{"points": [...]}` lên server (tự động lọc nhiễu Haversine).
+- `POST /api/gps/sessions/{id}/pause` & `POST /api/gps/sessions/{id}/resume`: Tạm dừng / tiếp tục buổi chạy.
+- `POST /api/gps/sessions/{id}/finish`: Kết thúc buổi chạy, tạo bản ghi `runs` và gắn liên kết bằng chứng tuyến đường.
+- `DELETE /api/gps/sessions/{id}`: Huỷ phiên đang chạy.
+- `GET /api/gps/sessions/{id}` & `GET /api/gps/sessions/{id}/gpx`: Xem chi tiết tuyến đường + splits từng km, hoặc tải file chuẩn `.gpx`.
+- `POST /api/gps/import-gpx`: Nhập trực tiếp tệp `.gpx` từ đồng hồ GPS / Strava / app khác.
+- `POST /api/gps/owntracks`: Webhook chuẩn **OwnTracks (iOS & Android)** để ghi GPS khi tắt màn hình.
+- `GET` / `POST /api/gps/gpslogger`: Webhook chuẩn **GPSLogger (Android)** (`?lat=%LAT&lon=%LON&acc=%ACC&alt=%ALT&spd=%SPD&time=%TIME`).
+
+### 6.9. Chạy ngoài mạng 4G bằng HTTPS Tunnel (`tunnel.ps1`)
+Để điện thoại ngoài đường dùng **PWA GPS**, **OwnTracks** hoặc **GPSLogger** gửi dữ liệu trực tiếp về C++ Server trên máy tính:
+```powershell
+# Cửa sổ 1: Chạy OCR Worker + C++ Server
+.\run.ps1 -Mock
+
+# Cửa sổ 2: Mở HTTPS Quick Tunnel miễn phí (tự cài cloudflared nếu chưa có)
+.\tunnel.ps1
+```
+Mở đường dẫn `https://....trycloudflare.com` trên điện thoại Android/iOS và bấm **Thêm vào Màn hình chính**.
+
+### 6.10. Giao thức nhị phân TCP nội bộ (C++ ↔ Python OCR Worker)
 Giao tiếp trực tiếp trên TCP Socket không qua HTTP để tối giản overhead và minh hoạ kỹ thuật **TCP Stream Framing**:
 ```text
 C++ -> Python : [4-byte uint32 big-endian: N][N bytes dữ liệu ảnh nhị phân]
@@ -314,6 +343,10 @@ mingw32-make test-part3
 
 # 4. Integration Tests HTTP/1.1 Server đa luồng & REST API
 python tests/test_http_api.py http://127.0.0.1:8080
+
+# 5. Unit & Integration Tests cho GPS Engine, Lọc nhiễu, GPX 1.1 & Webhooks
+mingw32-make test-gps
+python tests/test_gps_api.py http://127.0.0.1:8080
 ```
 
 ---

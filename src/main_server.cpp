@@ -1,10 +1,13 @@
 #include "core/FlexibleCycleRule.hpp"
 #include "core/TrackerService.hpp"
 #include "domain/Date.hpp"
+#include "gps/GpsService.hpp"
+#include "gps/GpsTrackProcessor.hpp"
 #include "net/HttpServer.hpp"
 #include "net/SocketOcrClient.hpp"
 #include "net/WinsockGuard.hpp"
 #include "storage/ImageStore.hpp"
+#include "storage/SqliteGpsRepository.hpp"
 #include "storage/SqliteRunRepository.hpp"
 
 #include <csignal>
@@ -29,8 +32,10 @@ void handleSignal(int) {
     }
 }
 
-json runToJson(const RunRecord& r) {
+json runToJson(const RunRecord& r, const std::string& gpsSessionId = "") {
     bool hasImg = !r.imagePath.empty();
+    bool hasGps = !gpsSessionId.empty();
+    std::string source = hasGps ? "gps" : (!r.imageHash.empty() ? "ocr" : "manual");
     return json{
         {"id", r.id},
         {"run_date", r.runDate},
@@ -38,8 +43,90 @@ json runToJson(const RunRecord& r) {
         {"image_hash", r.imageHash},
         {"has_image", hasImg},
         {"image_url", hasImg ? ("/api/runs/" + std::to_string(r.id) + "/image") : ""},
+        {"gps_session_id", gpsSessionId},
+        {"has_gps", hasGps},
+        {"source", source},
         {"created_at", r.createdAt}
     };
+}
+
+json gpsSessionToJson(const GpsSession& s) {
+    return json{
+        {"id", s.id},
+        {"status", s.status},
+        {"source", s.source},
+        {"started_at", s.startedAt},
+        {"ended_at", s.endedAt},
+        {"distance_km", s.distanceKm},
+        {"moving_seconds", s.movingSeconds},
+        {"elapsed_seconds", s.elapsedSeconds},
+        {"avg_pace_sec_per_km", s.avgPaceSecPerKm},
+        {"elevation_gain_m", s.elevationGainM},
+        {"max_speed_mps", s.maxSpeedMps},
+        {"accepted_points", s.acceptedPoints},
+        {"filtered_points", s.filteredPoints},
+        {"run_id", s.runId}
+    };
+}
+
+json gpsDetailToJson(const GpsSessionDetail& d) {
+    json pts = json::array();
+    for (const auto& p : d.points) {
+        if (!p.accepted) continue;
+        pts.push_back({
+            {"seq", p.seq},
+            {"lat", p.lat},
+            {"lon", p.lon},
+            {"altitude_m", p.hasAltitude ? json(p.altitudeM) : json(nullptr)},
+            {"accuracy_m", p.accuracyM},
+            {"recorded_at", p.recordedAt},
+            {"timestamp_ms", p.timestampMs}
+        });
+    }
+    json splits = json::array();
+    for (const auto& sp : d.evaluation.splits) {
+        splits.push_back({
+            {"km", sp.kmIndex},
+            {"split_seconds", sp.splitSeconds},
+            {"pace_sec_per_km", sp.paceSecPerKm}
+        });
+    }
+    return json{
+        {"session", gpsSessionToJson(d.session)},
+        {"points", pts},
+        {"splits", splits},
+        {"current_speed_mps", d.evaluation.currentSpeedMps}
+    };
+}
+
+GpsPoint parseGpsPointJson(const json& j) {
+    GpsPoint pt;
+    pt.lat = j.at("lat").get<double>();
+    pt.lon = j.at("lon").get<double>();
+    if (j.contains("altitude_m") && !j["altitude_m"].is_null()) {
+        pt.altitudeM = j["altitude_m"].get<double>();
+        pt.hasAltitude = true;
+    } else if (j.contains("alt") && !j["alt"].is_null()) {
+        pt.altitudeM = j["alt"].get<double>();
+        pt.hasAltitude = true;
+    }
+    if (j.contains("accuracy_m") && !j["accuracy_m"].is_null()) {
+        pt.accuracyM = j["accuracy_m"].get<double>();
+    } else if (j.contains("acc") && !j["acc"].is_null()) {
+        pt.accuracyM = j["acc"].get<double>();
+    }
+    if (j.contains("speed_mps") && !j["speed_mps"].is_null()) {
+        pt.speedMps = j["speed_mps"].get<double>();
+    }
+    if (j.contains("timestamp_ms") && !j["timestamp_ms"].is_null()) {
+        pt.timestampMs = j["timestamp_ms"].get<int64_t>();
+    } else if (j.contains("tst") && !j["tst"].is_null()) {
+        pt.timestampMs = j["tst"].get<int64_t>() * 1000LL;
+    }
+    if (j.contains("recorded_at") && !j["recorded_at"].is_null()) {
+        pt.recordedAt = j["recorded_at"].get<std::string>();
+    }
+    return pt;
 }
 
 json statsToJson(const ChallengeStats& s, const GoalConfig& cfg) {
@@ -176,6 +263,7 @@ int main(int argc, char* argv[]) {
     try {
         WinsockGuard wsa;
         SqliteRunRepository repo(cfg.dbPath);
+        SqliteGpsRepository gpsRepo(cfg.dbPath);
         ImageStore imageStore(cfg.uploadsDir);
 
         GoalConfig initialGoal;
@@ -187,6 +275,7 @@ int main(int argc, char* argv[]) {
         FlexibleCycleRule rule(initialGoal);
         SocketOcrClient ocrClient(cfg.ocrHost, cfg.ocrPort);
         TrackerService service(repo, rule, ocrClient);
+        GpsService gpsService(gpsRepo, service);
         std::mutex configFileMutex;
 
         HttpServer server(cfg.serverHost, cfg.serverPort, cfg.webDir);
@@ -269,7 +358,10 @@ int main(int argc, char* argv[]) {
                         runs = service.getRunsInCycle(ref);
                     }
                     json arr = json::array();
-                    for (const auto& r : runs) arr.push_back(runToJson(r));
+                    for (const auto& r : runs) {
+                        auto gpsSess = gpsService.getSessionByRunId(r.id);
+                        arr.push_back(runToJson(r, gpsSess ? gpsSess->id : ""));
+                    }
                     return HttpResponse::json(200, json{{"runs", arr}}.dump());
                 }
 
@@ -360,6 +452,7 @@ int main(int argc, char* argv[]) {
                     if (!service.deleteRun(id)) {
                         return HttpResponse::error(404, "Run not found");
                     }
+                    bool gpsDeleted = gpsService.deleteByRunId(id);
                     bool imageDeleted = false;
                     if (!existing->imagePath.empty()) {
                         imageDeleted = imageStore.deletePermanent(existing->imagePath);
@@ -367,8 +460,171 @@ int main(int argc, char* argv[]) {
                     return HttpResponse::json(200, json{
                         {"deleted", true},
                         {"id", id},
-                        {"image_deleted", imageDeleted}
+                        {"image_deleted", imageDeleted},
+                        {"gps_deleted", gpsDeleted}
                     }.dump());
+                }
+
+                // =============================================================
+                // Multi-Device GPS Tracking & GPX Endpoints
+                // =============================================================
+
+                // POST /api/gps/sessions  (start a new live GPS session)
+                if (req.method == "POST" && req.path == "/api/gps/sessions") {
+                    std::string source = "web_gps";
+                    if (!req.body.empty()) {
+                        json body = json::parse(req.bodyAsString());
+                        source = body.value("source", "web_gps");
+                    }
+                    GpsSession created = gpsService.startSession(source);
+                    return HttpResponse::json(201, json{{"session", gpsSessionToJson(created)}}.dump());
+                }
+
+                // GET /api/gps/sessions/active
+                if (req.method == "GET" && req.path == "/api/gps/sessions/active") {
+                    auto detail = gpsService.getActiveSessionWithPoints();
+                    if (!detail.has_value()) {
+                        return HttpResponse::json(200, json{{"active", false}}.dump());
+                    }
+                    json out = gpsDetailToJson(*detail);
+                    out["active"] = true;
+                    return HttpResponse::json(200, out.dump());
+                }
+
+                // POST /api/gps/import-gpx  (raw GPX XML body)
+                if (req.method == "POST" && req.path == "/api/gps/import-gpx") {
+                    GpsFinishResult res = gpsService.importGpx(req.bodyAsString());
+                    auto [start, end] = rule.getCycleBounds(Date::parse(res.run.runDate));
+                    auto runs = service.getRunsByRange(start.toString(), end.toString());
+                    ChallengeStats stats = rule.evaluateAsOf(runs, Date::parse(res.run.runDate), Date::today());
+                    json out = {
+                        {"session", gpsSessionToJson(res.session)},
+                        {"run", runToJson(res.run, res.session.id)},
+                        {"stats", statsToJson(stats, rule.getConfig())}
+                    };
+                    return HttpResponse::json(201, out.dump());
+                }
+
+                // POST /api/gps/owntracks  (OwnTracks iOS/Android background webhook)
+                if (req.method == "POST" && req.path == "/api/gps/owntracks") {
+                    json body = json::parse(req.bodyAsString());
+                    std::string type = body.value("_type", "");
+                    if (type != "location") {
+                        return HttpResponse::json(200, "[]");
+                    }
+                    GpsPoint pt = parseGpsPointJson(body);
+                    if (body.contains("vel") && !body["vel"].is_null()) {
+                        pt.speedMps = body["vel"].get<double>() / 3.6; // OwnTracks vel is km/h
+                    }
+                    gpsService.ingestExternalPoint("owntracks", pt, true);
+                    return HttpResponse::json(200, "[]");
+                }
+
+                // GET or POST /api/gps/gpslogger  (GPSLogger Android background webhook)
+                if ((req.method == "GET" || req.method == "POST") && req.path == "/api/gps/gpslogger") {
+                    std::string latStr = req.getQuery("lat");
+                    std::string lonStr = req.getQuery("lon");
+                    if (latStr.empty() || lonStr.empty()) {
+                        return HttpResponse::error(400, "Missing lat or lon query parameters");
+                    }
+                    GpsPoint pt;
+                    pt.lat = std::stod(latStr);
+                    pt.lon = std::stod(lonStr);
+                    std::string altStr = req.getQuery("alt");
+                    if (!altStr.empty()) {
+                        try { pt.altitudeM = std::stod(altStr); pt.hasAltitude = true; } catch (...) {}
+                    }
+                    std::string accStr = req.getQuery("acc");
+                    if (!accStr.empty()) {
+                        try { pt.accuracyM = std::stod(accStr); } catch (...) {}
+                    }
+                    std::string spdStr = req.getQuery("spd");
+                    if (!spdStr.empty()) {
+                        try { pt.speedMps = std::stod(spdStr); } catch (...) {}
+                    }
+                    std::string timeStr = req.getQuery("time");
+                    if (!timeStr.empty()) {
+                        pt.recordedAt = timeStr;
+                        pt.timestampMs = GpsTrackProcessor::parseTimestampMs(timeStr);
+                    }
+                    auto detail = gpsService.ingestExternalPoint("gpslogger", pt, true);
+                    return HttpResponse::json(200, json{
+                        {"ok", true},
+                        {"session_id", detail.session.id},
+                        {"distance_km", detail.session.distanceKm}
+                    }.dump());
+                }
+
+                // /api/gps/sessions/{id}[/points|/pause|/resume|/finish|/gpx]
+                const std::string gpsPrefix = "/api/gps/sessions/";
+                if (req.path.rfind(gpsPrefix, 0) == 0) {
+                    std::string rest = req.path.substr(gpsPrefix.size());
+                    auto slashPos = rest.find('/');
+                    std::string sessId = (slashPos == std::string::npos) ? rest : rest.substr(0, slashPos);
+                    std::string subAction = (slashPos == std::string::npos) ? "" : rest.substr(slashPos);
+
+                    if (req.method == "GET" && subAction.empty()) {
+                        auto detail = gpsService.getSessionDetail(sessId);
+                        if (!detail.has_value()) {
+                            return HttpResponse::error(404, "GPS session not found");
+                        }
+                        return HttpResponse::json(200, gpsDetailToJson(*detail).dump());
+                    }
+
+                    if (req.method == "GET" && subAction == "/gpx") {
+                        std::string gpxXml = gpsService.exportGpx(sessId);
+                        HttpResponse resp = HttpResponse::bytes(
+                            200,
+                            "application/gpx+xml; charset=utf-8",
+                            std::vector<uint8_t>(gpxXml.begin(), gpxXml.end()));
+                        resp.headers["Content-Disposition"] =
+                            "attachment; filename=\"run-" + sessId + ".gpx\"";
+                        return resp;
+                    }
+
+                    if (req.method == "POST" && subAction == "/points") {
+                        json body = json::parse(req.bodyAsString());
+                        std::vector<GpsPoint> newPts;
+                        if (body.is_array()) {
+                            for (const auto& item : body) newPts.push_back(parseGpsPointJson(item));
+                        } else if (body.contains("points") && body["points"].is_array()) {
+                            for (const auto& item : body["points"]) newPts.push_back(parseGpsPointJson(item));
+                        } else {
+                            newPts.push_back(parseGpsPointJson(body));
+                        }
+                        auto detail = gpsService.appendPoints(sessId, std::move(newPts));
+                        return HttpResponse::json(200, gpsDetailToJson(detail).dump());
+                    }
+
+                    if (req.method == "POST" && subAction == "/pause") {
+                        auto sess = gpsService.pauseSession(sessId);
+                        return HttpResponse::json(200, json{{"session", gpsSessionToJson(sess)}}.dump());
+                    }
+
+                    if (req.method == "POST" && subAction == "/resume") {
+                        auto sess = gpsService.resumeSession(sessId);
+                        return HttpResponse::json(200, json{{"session", gpsSessionToJson(sess)}}.dump());
+                    }
+
+                    if (req.method == "POST" && subAction == "/finish") {
+                        GpsFinishResult res = gpsService.finishSession(sessId);
+                        auto [start, end] = rule.getCycleBounds(Date::parse(res.run.runDate));
+                        auto runs = service.getRunsByRange(start.toString(), end.toString());
+                        ChallengeStats stats = rule.evaluateAsOf(runs, Date::parse(res.run.runDate), Date::today());
+                        json out = {
+                            {"session", gpsSessionToJson(res.session)},
+                            {"run", runToJson(res.run, res.session.id)},
+                            {"stats", statsToJson(stats, rule.getConfig())}
+                        };
+                        return HttpResponse::json(201, out.dump());
+                    }
+
+                    if (req.method == "DELETE" && subAction.empty()) {
+                        if (!gpsService.discardSession(sessId)) {
+                            return HttpResponse::error(404, "GPS session not found");
+                        }
+                        return HttpResponse::json(200, json{{"discarded", true}, {"id", sessId}}.dump());
+                    }
                 }
 
                 return HttpResponse::error(404, "Unknown API endpoint: " + req.method + " " + req.path);

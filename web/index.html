@@ -3,9 +3,16 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0f172a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>VietRace365 Running Tracker</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="/style.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 </head>
 <body>
   <div class="container">
@@ -150,12 +157,69 @@
         <div class="card-header">
           <h2>Ghi nhận buổi chạy</h2>
           <div class="tabs">
-            <button id="tab-ocr" class="tab active">Tải ảnh VietRace365</button>
-            <button id="tab-manual" class="tab">Nhập thủ công</button>
+            <button id="tab-gps" class="tab active" type="button">🏃 Chạy GPS</button>
+            <button id="tab-ocr" class="tab" type="button">📸 Ảnh OCR</button>
+            <button id="tab-manual" class="tab" type="button">✍️ Thủ công</button>
           </div>
         </div>
 
-        <div id="panel-ocr">
+        <div id="panel-gps">
+          <div class="gps-hud">
+            <div class="gps-metric">
+              <span class="gps-metric-label">Quãng đường</span>
+              <span id="gps-distance" class="gps-metric-val">0.00 <small>km</small></span>
+            </div>
+            <div class="gps-metric">
+              <span class="gps-metric-label">Thời gian chạy</span>
+              <span id="gps-time" class="gps-metric-val">00:00</span>
+            </div>
+            <div class="gps-metric">
+              <span class="gps-metric-label">Pace TB</span>
+              <span id="gps-pace" class="gps-metric-val">--:-- <small>/km</small></span>
+            </div>
+          </div>
+
+          <div class="gps-status-bar">
+            <span id="gps-signal" class="gps-signal-pill">GPS: Sẵn sàng</span>
+            <span id="gps-points-meta" class="kpi-sub">0 điểm hợp lệ</span>
+          </div>
+
+          <div id="live-gps-map" class="gps-map"></div>
+
+          <div class="gps-controls">
+            <button type="button" id="btn-gps-start" class="btn btn-primary">▶ Bắt đầu chạy</button>
+            <button type="button" id="btn-gps-pause" class="btn btn-ghost hidden">⏸ Tạm dừng</button>
+            <button type="button" id="btn-gps-resume" class="btn btn-primary hidden">▶ Tiếp tục</button>
+            <button type="button" id="btn-gps-finish" class="btn btn-success hidden">🏁 Kết thúc & Lưu</button>
+            <button type="button" id="btn-gps-discard" class="btn btn-danger hidden">✕ Huỷ</button>
+          </div>
+
+          <div class="gps-extra-row">
+            <label class="btn btn-ghost btn-sm gpx-upload-btn" for="gpx-file-input">
+              📂 Nhập file .GPX
+              <input type="file" id="gpx-file-input" accept=".gpx,application/gpx+xml,text/xml" hidden />
+            </label>
+            <button type="button" id="btn-toggle-bg-guide" class="btn btn-accent btn-sm">
+              📱 Chạy tắt màn hình (Android / iOS)
+            </button>
+          </div>
+
+          <div id="bg-guide-box" class="bg-guide hidden">
+            <p class="bg-guide-title"><strong>Theo dõi trực tiếp khi tắt màn hình điện thoại:</strong></p>
+            <p class="kpi-sub">Dùng app miễn phí <strong>OwnTracks</strong> (iOS & Android) hoặc <strong>GPSLogger</strong> (Android) gửi toạ độ trực tiếp về server qua HTTPS Tunnel (<code>.\tunnel.ps1</code>):</p>
+            <div class="bg-url-row">
+              <span><strong>OwnTracks (iOS & Android · HTTP POST):</strong></span>
+              <code id="owntracks-url" class="code-box">--</code>
+            </div>
+            <div class="bg-url-row">
+              <span><strong>GPSLogger (Android · Custom URL):</strong></span>
+              <code id="gpslogger-url" class="code-box">--</code>
+            </div>
+            <p class="kpi-sub">Khi điện thoại gửi điểm đầu tiên, phiên chạy tự động bắt đầu và hiện trực tiếp trên bản đồ ở đây; chạy xong bấm <strong>🏁 Kết thúc & Lưu</strong>.</p>
+          </div>
+        </div>
+
+        <div id="panel-ocr" class="hidden">
           <label id="dropzone" class="dropzone" for="file-input">
             <input type="file" id="file-input" accept="image/*" hidden />
             <div class="dropzone-icon">📸</div>
@@ -252,6 +316,25 @@
         <img id="modal-image" alt="Ảnh bằng chứng VietRace365" />
       </div>
       <div id="modal-hash" class="modal-hash">SHA-256: --</div>
+    </div>
+  </div>
+
+  <!-- Route Evidence Map Modal -->
+  <div id="route-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="route-modal-backdrop"></div>
+    <div class="modal-content modal-content-lg card">
+      <div class="card-header">
+        <div>
+          <h2 id="route-modal-title">Bản đồ tuyến đường GPS</h2>
+          <p id="route-modal-meta" class="kpi-sub">--</p>
+        </div>
+        <div class="form-actions">
+          <a id="btn-download-gpx" class="btn btn-accent btn-sm" href="#" download>⬇ Tải .GPX</a>
+          <button type="button" id="btn-close-route-modal" class="btn btn-ghost btn-sm">Đóng ✕</button>
+        </div>
+      </div>
+      <div id="route-modal-map" class="gps-map gps-map-lg"></div>
+      <div id="route-splits-wrap" class="splits-wrap"></div>
     </div>
   </div>
 
