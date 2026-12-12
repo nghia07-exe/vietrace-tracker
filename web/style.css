@@ -1013,3 +1013,76 @@ input[readonly] {
   border: 3px solid #ffffff;
   box-shadow: 0 0 0 6px rgba(56, 189, 248, 0.35);
 }
+
+.mode-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  color: #bae6fd;
+}
+
+.cfg-key-field {
+  grid-column: 1 / -1;
+}
+
+.cfg-key-field input[type="password"] {
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 9px 11px;
+  font-size: 0.94rem;
+}
+
+/* Mobile-first responsive polish so index.html feels native on phones too */
+@media (max-width: 640px) {
+  .container {
+    padding: 14px 10px 36px;
+  }
+  .topbar h1 {
+    font-size: 1.28rem;
+  }
+  .cycle-nav {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .cycle-badge {
+    font-size: 0.8rem;
+    padding: 6px 10px;
+  }
+  .kpi-grid {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px;
+  }
+  .kpi-value {
+    font-size: 1.35rem;
+  }
+  .card {
+    padding: 14px;
+  }
+  .gps-map {
+    height: 250px;
+  }
+  .gps-controls .btn {
+    flex: 1 1 45%;
+    padding: 12px 10px;
+  }
+  .ring-wrap,
+  .ring-svg {
+    width: 36px;
+    height: 36px;
+  }
+  .day-cell {
+    padding: 4px 2px;
+  }
+  th,
+  td {
+    padding: 8px 6px;
+    font-size: 0.82rem;
+  }
+}

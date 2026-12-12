@@ -132,7 +132,567 @@
     $("feedback-banner").className = "notice hidden";
   }
 
+  // ===========================================================================
+  // Standalone Browser Engine (runs 100% on GitHub Pages without run.ps1!)
+  // Automatically used on *.github.io or when local C++ Server is not running.
+  // ===========================================================================
+  const LS_CFG = "vietrace_standalone_cfg_v1";
+  const LS_RUNS = "vietrace_standalone_runs_v1";
+  const LS_GPS = "vietrace_standalone_gps_v1";
+  const LS_GEMINI_KEY = "vietrace_gemini_api_key_v1";
+
+  let useStandaloneMode =
+    window.location.protocol === "file:" ||
+    (window.location.hostname || "").endsWith(".github.io");
+  let pendingStandaloneImages = {}; // hash -> compressed dataURL
+
+  function readLsJson(key, fallback) {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : fallback;
+    } catch (_) {
+      return fallback;
+    }
+  }
+  function writeLsJson(key, val) {
+    try {
+      localStorage.setItem(key, JSON.stringify(val));
+    } catch (_) {}
+  }
+
+  function localHaversineM(lat1, lon1, lat2, lon2) {
+    const toRad = (d) => (d * Math.PI) / 180;
+    const dLat = toRad(lat2 - lat1);
+    const dLon = toRad(lon2 - lon1);
+    const a =
+      Math.sin(dLat / 2) ** 2 +
+      Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+    return 6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(Math.max(0, 1 - a)));
+  }
+
+  function localEvaluateTrack(points) {
+    const accepted = [];
+    let filtered = 0, meters = 0, movingSec = 0, speedMps = 0, maxSpeed = 0, elevGain = 0;
+    let lastReject = "", last = null, baseAlt = null, nextSplit = 1000, lastSplitSec = 0, splitIdx = 1;
+    const splits = [];
+
+    for (const p of points || []) {
+      if (!Number.isFinite(p.lat) || !Number.isFinite(p.lon) || (p.lat === 0 && p.lon === 0)) {
+        filtered++; lastReject = "invalid_coords"; continue;
+      }
+      if (p.accuracy_m > 0 && p.accuracy_m > 65) {
+        filtered++; lastReject = "low_accuracy"; continue;
+      }
+      if (!last) {
+        accepted.push(p); last = p; lastReject = "";
+        if (p.altitude_m != null) baseAlt = Number(p.altitude_m);
+        continue;
+      }
+      const step = localHaversineM(last.lat, last.lon, p.lat, p.lon);
+      const dt = p.timestamp_ms > last.timestamp_ms ? (p.timestamp_ms - last.timestamp_ms) / 1000 : 0;
+      const spd = dt > 0.05 ? step / dt : 0;
+      if (dt > 0.05 && spd > 11.5) {
+        filtered++; lastReject = "teleport_spike"; continue;
+      }
+      const minStep = p.accuracy_m > 0 ? Math.max(2.5, Math.min(8.0, p.accuracy_m * 0.35)) : 2.5;
+      if (step < minStep && spd < 0.5) {
+        filtered++; lastReject = "stationary_jitter"; continue;
+      }
+      accepted.push(p); lastReject = "";
+      meters += step;
+      if (dt > 0 && dt <= 30 && (spd >= 0.5 || step >= minStep)) movingSec += dt;
+      speedMps = p.speed_mps >= 0 && p.speed_mps <= 11.5 ? p.speed_mps : spd;
+      if (speedMps > maxSpeed) maxSpeed = speedMps;
+      if (p.altitude_m != null) {
+        const alt = Number(p.altitude_m);
+        if (baseAlt === null) baseAlt = alt;
+        else if (alt - baseAlt >= 3) { elevGain += alt - baseAlt; baseAlt = alt; }
+        else if (alt - baseAlt <= -3) baseAlt = alt;
+      }
+      while (meters >= nextSplit) {
+        const dur = Math.max(0, movingSec - lastSplitSec);
+        splits.push({ km: splitIdx++, split_seconds: dur, pace_sec_per_km: dur });
+        lastSplitSec = movingSec;
+        nextSplit += 1000;
+      }
+      last = p;
+    }
+
+    const km = meters / 1000;
+    const elapsedSec = accepted.length >= 2
+      ? Math.max(movingSec, (accepted[accepted.length - 1].timestamp_ms - accepted[0].timestamp_ms) / 1000)
+      : movingSec;
+    const pace = km >= 0.01 && movingSec > 0 ? movingSec / km : 0;
+    return {
+      accepted, filtered, distanceKm: km, movingSec, elapsedSec,
+      avgPaceSecPerKm: pace, currentSpeedMps: speedMps, maxSpeedMps: maxSpeed,
+      elevationGainM: Math.round(elevGain * 10) / 10, lastRejectReason: lastReject, splits,
+    };
+  }
+
+  function buildGpxXmlClient(sess, points) {
+    const body = (points || [])
+      .map((p) => {
+        const ele = p.altitude_m != null ? `\n        <ele>${Number(p.altitude_m).toFixed(1)}</ele>` : "";
+        const ts = p.recorded_at || new Date(p.timestamp_ms || Date.now()).toISOString();
+        return `      <trkpt lat="${Number(p.lat).toFixed(7)}" lon="${Number(p.lon).toFixed(7)}">${ele}\n        <time>${ts}</time>\n      </trkpt>`;
+      })
+      .join("\n");
+    return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="VietRace365 Tracker" xmlns="http://www.topografix.com/GPX/1/1">\n  <trk><name>${sess.id} (${Number(sess.distance_km).toFixed(2)} km)</name><trkseg>\n${body}\n  </trkseg></trk>\n</gpx>\n`;
+  }
+
+  function parseGpxXmlClient(xmlText) {
+    const doc = new DOMParser().parseFromString(xmlText, "application/xml");
+    const nodes = Array.from(doc.querySelectorAll("trkpt"));
+    const pts = [];
+    nodes.forEach((n, idx) => {
+      const lat = parseFloat(n.getAttribute("lat"));
+      const lon = parseFloat(n.getAttribute("lon"));
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+      const eleNode = n.querySelector("ele");
+      const timeNode = n.querySelector("time");
+      const rec = timeNode ? timeNode.textContent.trim() : "";
+      const ts = rec ? Date.parse(rec) || Date.now() + idx * 1000 : Date.now() + idx * 1000;
+      pts.push({
+        seq: idx + 1,
+        lat,
+        lon,
+        altitude_m: eleNode ? parseFloat(eleNode.textContent) : null,
+        accuracy_m: 0,
+        speed_mps: -1,
+        recorded_at: rec || new Date(ts).toISOString(),
+        timestamp_ms: ts,
+      });
+    });
+    if (!pts.length) throw new Error("Không tìm thấy điểm <trkpt> hợp lệ trong file GPX.");
+    return pts;
+  }
+
+  function localComputeCycleBounds(cfg, cycleDateIso) {
+    const days = Math.max(1, Number(cfg.cycle_days) || 14);
+    const refD = new Date(cycleDateIso + "T00:00:00Z");
+    if (cfg.mode === "rolling") {
+      const startD = new Date(refD.getTime() - (days - 1) * 86400000);
+      return { startIso: startD.toISOString().slice(0, 10), endIso: cycleDateIso, cycleIndex: 0 };
+    }
+    const anchorD = new Date((cfg.cycle_start_date || todayIso()) + "T00:00:00Z");
+    const diff = Math.floor((refD - anchorD) / 86400000);
+    const idx = Math.floor(diff / days);
+    const startD = new Date(anchorD.getTime() + idx * days * 86400000);
+    const endD = new Date(startD.getTime() + (days - 1) * 86400000);
+    return { startIso: startD.toISOString().slice(0, 10), endIso: endD.toISOString().slice(0, 10), cycleIndex: idx };
+  }
+
+  function localComputeStats(cfg, runs, cycleDateIso, asOfIso) {
+    const days = Math.max(1, Number(cfg.cycle_days) || 14);
+    const targetKm = Math.max(0.1, Number(cfg.target_km) || 28);
+    const bounds = localComputeCycleBounds(cfg, cycleDateIso);
+    const startMs = Date.parse(bounds.startIso + "T00:00:00Z");
+    const endMs = Date.parse(bounds.endIso + "T00:00:00Z");
+    const asOfMs = Date.parse(asOfIso + "T00:00:00Z");
+
+    let daysPassed = 0;
+    if (asOfMs < startMs) daysPassed = 0;
+    else if (asOfMs > endMs) daysPassed = days;
+    else daysPassed = Math.floor((asOfMs - startMs) / 86400000) + 1;
+    const daysLeft = Math.max(0, days - daysPassed);
+
+    const dayMap = {};
+    let totalKm = 0;
+    for (const r of runs) {
+      if (r.run_date >= bounds.startIso && r.run_date <= bounds.endIso) {
+        totalKm += Number(r.distance_km);
+        dayMap[r.run_date] = (dayMap[r.run_date] || 0) + Number(r.distance_km);
+      }
+    }
+    const dailyGoal = targetKm / days;
+    const expected = daysPassed * dailyGoal;
+    const isCompleted = totalKm >= targetKm;
+    const reqPace = isCompleted ? 0 : (daysLeft > 0 ? (targetKm - totalKm) / daysLeft : targetKm - totalKm);
+    const dailyTotals = [];
+    for (let i = 0; i < days; i++) {
+      const iso = shiftIsoDate(bounds.startIso, i);
+      dailyTotals.push({ date: iso, distance_km: Number((dayMap[iso] || 0).toFixed(3)) });
+    }
+    return {
+      mode: cfg.mode || "fixed_cycle",
+      anchor_date: cfg.cycle_start_date || todayIso(),
+      cycle_start: bounds.startIso,
+      cycle_end: bounds.endIso,
+      reference_date: asOfIso,
+      server_today: todayIso(),
+      cycle_index: bounds.cycleIndex,
+      target_km: targetKm,
+      cycle_days: days,
+      daily_target_km: dailyGoal,
+      days_passed: daysPassed,
+      days_left: daysLeft,
+      total_km: totalKm,
+      progress_percent: (totalKm / targetKm) * 100,
+      expected_km_so_far: expected,
+      delta_km: totalKm - expected,
+      required_daily_pace: reqPace,
+      is_completed: isCompleted,
+      daily_totals: dailyTotals,
+    };
+  }
+
+  async function sha256HexClient(arrayBuffer) {
+    const digest = await crypto.subtle.digest("SHA-256", arrayBuffer);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+  }
+
+  function arrayBufferToBase64(buf) {
+    const bytes = new Uint8Array(buf);
+    let binary = "";
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+    }
+    return btoa(binary);
+  }
+
+  function resolveOcrDateClient(day, month, year) {
+    const now = new Date();
+    const curY = now.getFullYear();
+    const todayStr = todayIso();
+    const pad = (n) => String(n).padStart(2, "0");
+    if (year && Number(year) >= 1900 && Number(year) <= 9999) {
+      return `${Number(year)}-${pad(month)}-${pad(day)}`;
+    }
+    const cand = `${curY}-${pad(month)}-${pad(day)}`;
+    return cand <= todayStr ? cand : `${curY - 1}-${pad(month)}-${pad(day)}`;
+  }
+
+  async function extractWithGeminiBrowser(arrayBuffer, mimeType) {
+    const apiKey = (localStorage.getItem(LS_GEMINI_KEY) || "").trim();
+    if (!apiKey) {
+      throw new Error(
+        "Chưa nhập Gemini API Key! Hãy bấm nút ⚙️ Tuỳ chỉnh ở góc trên và dán Gemini API Key (1 lần duy nhất) để đọc ảnh trực tiếp trên trình duyệt."
+      );
+    }
+    const b64 = arrayBufferToBase64(arrayBuffer);
+    const prompt =
+      "You are extracting running workout data from a VietRace365 mobile app screenshot.\n" +
+      "VietRace365 displays dates in Vietnamese format DD/MM or DD/MM/YYYY (day first, then month).\n" +
+      "Often only day/month is shown without a year. NEVER guess a year; return null if no 4-digit year is visible.\n" +
+      'Return ONLY JSON: {"day": int, "month": int, "year": int|null, "distance_km": number}';
+
+    const url =
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=" +
+      encodeURIComponent(apiKey);
+    const resp = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [
+          {
+            parts: [
+              { inline_data: { mime_type: mimeType || "image/png", data: b64 } },
+              { text: prompt },
+            ],
+          },
+        ],
+        generationConfig: { responseMimeType: "application/json", temperature: 0 },
+      }),
+    });
+    const raw = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      throw new Error(raw.error?.message || `Gemini HTTP ${resp.status}`);
+    }
+    const txt = raw.candidates?.[0]?.content?.parts?.[0]?.text || "";
+    const m = txt.match(/\{[\s\S]*\}/);
+    if (!m) throw new Error("Gemini không trả về JSON hợp lệ.");
+    const parsed = JSON.parse(m[0]);
+    const runDate =
+      parsed.day != null && parsed.month != null
+        ? resolveOcrDateClient(parseInt(parsed.day, 10), parseInt(parsed.month, 10), parsed.year)
+        : String(parsed.date || todayIso());
+    return { run_date: runDate, distance_km: Number(parsed.distance_km || 0) };
+  }
+
+  async function localApiHandler(path, options = {}) {
+    const method = (options.method || "GET").toUpperCase();
+    const u = new URL(path, "http://local.app");
+    const p = u.pathname;
+    const q = u.searchParams;
+
+    const getCfg = () =>
+      readLsJson(LS_CFG, {
+        mode: "fixed_cycle",
+        cycle_start_date: todayIso(),
+        cycle_days: 14,
+        target_km: 28,
+      });
+    const getRuns = () => readLsJson(LS_RUNS, []);
+    const saveRuns = (arr) => writeLsJson(LS_RUNS, arr);
+    const getGpsMap = () => readLsJson(LS_GPS, {});
+    const saveGpsMap = (obj) => writeLsJson(LS_GPS, obj);
+
+    if (method === "GET" && p === "/api/config") {
+      const cfg = getCfg();
+      return {
+        ...cfg,
+        daily_target_km: cfg.target_km / Math.max(1, cfg.cycle_days),
+        server_today: todayIso(),
+      };
+    }
+    if (method === "POST" && p === "/api/config") {
+      const body = JSON.parse(options.body || "{}");
+      const cfg = { ...getCfg(), ...body };
+      writeLsJson(LS_CFG, cfg);
+      return {
+        config: { ...cfg, daily_target_km: cfg.target_km / Math.max(1, cfg.cycle_days), server_today: todayIso() },
+        stats: localComputeStats(cfg, getRuns(), todayIso(), todayIso()),
+      };
+    }
+    if (method === "GET" && p === "/api/stats") {
+      const cfg = getCfg();
+      const cDate = q.get("cycle_date") || q.get("date") || todayIso();
+      const asOf = q.get("date") || todayIso();
+      return localComputeStats(cfg, getRuns(), cDate, asOf);
+    }
+    if (method === "GET" && p === "/api/runs") {
+      const cfg = getCfg();
+      const runs = getRuns();
+      let from = q.get("from"), to = q.get("to");
+      if (!from || !to) {
+        const b = localComputeCycleBounds(cfg, q.get("cycle_date") || q.get("date") || todayIso());
+        from = b.startIso; to = b.endIso;
+      }
+      const filtered = runs
+        .filter((r) => r.run_date >= from && r.run_date <= to)
+        .sort((a, b) => (a.run_date !== b.run_date ? a.run_date.localeCompare(b.run_date) : a.id - b.id));
+      return { runs: filtered };
+    }
+    if (method === "POST" && p === "/api/extract") {
+      const buf = options.body;
+      const hash = await sha256HexClient(buf);
+      const runs = getRuns();
+      const isDup = runs.some((r) => r.image_hash === hash);
+      const mime = options.headers?.["Content-Type"] || "image/png";
+      const extracted = await extractWithGeminiBrowser(buf, mime);
+      const todayStr = todayIso();
+      const isToday = extracted.run_date === todayStr;
+      if (!isDup && isToday) {
+        pendingStandaloneImages[hash] = `data:${mime};base64,${arrayBufferToBase64(buf)}`;
+      }
+      return {
+        run_date: extracted.run_date,
+        distance_km: extracted.distance_km,
+        image_hash: hash,
+        is_duplicate: isDup,
+        is_today: isToday,
+        server_today: todayStr,
+      };
+    }
+    if (method === "DELETE" && p.startsWith("/api/extract/")) {
+      delete pendingStandaloneImages[decodeURIComponent(p.slice("/api/extract/".length))];
+      return { discarded: true };
+    }
+    if (method === "POST" && p === "/api/runs") {
+      const body = JSON.parse(options.body || "{}");
+      const todayStr = todayIso();
+      if (body.run_date > todayStr) throw new Error("Không thể lưu buổi chạy ở ngày tương lai.");
+      if (body.image_hash && body.run_date !== todayStr) {
+        throw new Error(`Ảnh chụp phải là ngày hôm nay (${formatDmy(todayStr)}).`);
+      }
+      const runs = getRuns();
+      if (body.image_hash && runs.some((r) => r.image_hash === body.image_hash)) {
+        throw new Error("Ảnh này đã được lưu trước đó (trùng SHA-256).");
+      }
+      const nextId = runs.reduce((m, r) => Math.max(m, Number(r.id) || 0), 0) + 1;
+      const imgData = body.image_hash ? pendingStandaloneImages[body.image_hash] || "" : "";
+      delete pendingStandaloneImages[body.image_hash];
+      const rec = {
+        id: nextId,
+        run_date: body.run_date,
+        distance_km: Number(body.distance_km),
+        image_hash: body.image_hash || "",
+        has_image: Boolean(imgData),
+        image_url: imgData,
+        gps_session_id: "",
+        has_gps: false,
+        source: body.image_hash ? "ocr" : "manual",
+        created_at: new Date().toISOString().slice(0, 19),
+      };
+      runs.push(rec);
+      saveRuns(runs);
+      return { run: rec, stats: localComputeStats(getCfg(), runs, rec.run_date, todayStr) };
+    }
+    if (method === "DELETE" && p.startsWith("/api/runs/")) {
+      const id = parseInt(p.slice("/api/runs/".length), 10);
+      const runs = getRuns();
+      const target = runs.find((r) => r.id === id);
+      if (!target) throw new Error("Không tìm thấy buổi chạy.");
+      saveRuns(runs.filter((r) => r.id !== id));
+      if (target.gps_session_id) {
+        const gm = getGpsMap();
+        delete gm[target.gps_session_id];
+        saveGpsMap(gm);
+      }
+      return { deleted: true, id };
+    }
+
+    // Standalone GPS API
+    if (method === "POST" && p === "/api/gps/sessions") {
+      const body = options.body ? JSON.parse(options.body) : {};
+      const gm = getGpsMap();
+      const existing = Object.values(gm).find((x) => x.session.status === "active" || x.session.status === "paused");
+      if (existing) throw new Error("Đang có phiên GPS hoạt động.");
+      const id = `gps-${Date.now()}`;
+      const session = {
+        id,
+        status: "active",
+        source: body.source || "web_gps",
+        started_at: new Date().toISOString().slice(0, 19),
+        started_ms: Date.now(),
+        ended_at: "",
+        distance_km: 0,
+        moving_seconds: 0,
+        elapsed_seconds: 0,
+        avg_pace_sec_per_km: 0,
+        elevation_gain_m: 0,
+        max_speed_mps: 0,
+        accepted_points: 0,
+        filtered_points: 0,
+        run_id: 0,
+      };
+      gm[id] = { session, rawPoints: [] };
+      saveGpsMap(gm);
+      return { session };
+    }
+    if (method === "GET" && p === "/api/gps/sessions/active") {
+      const gm = getGpsMap();
+      const entry = Object.values(gm).find((x) => x.session.status === "active" || x.session.status === "paused");
+      if (!entry) return { active: false };
+      const ev = localEvaluateTrack(entry.rawPoints);
+      const wall = entry.session.status === "active"
+        ? Math.max(ev.elapsedSec, (Date.now() - (entry.session.started_ms || Date.now())) / 1000)
+        : ev.elapsedSec;
+      return {
+        active: true,
+        session: entry.session,
+        points: ev.accepted,
+        splits: ev.splits,
+        current_speed_mps: ev.currentSpeedMps,
+        last_reject_reason: ev.lastRejectReason,
+        elapsed_wall_seconds: wall,
+      };
+    }
+    if (method === "POST" && p === "/api/gps/import-gpx") {
+      const pts = parseGpxXmlClient(options.body || "");
+      const ev = localEvaluateTrack(pts);
+      const km = Math.round(ev.distanceKm * 100) / 100;
+      if (km < 0.01) throw new Error("File GPX có quãng đường < 0.01 km.");
+      let runDate = todayIso();
+      if (ev.accepted[0]?.recorded_at?.length >= 10) {
+        const d = ev.accepted[0].recorded_at.slice(0, 10);
+        if (d > todayIso()) throw new Error("Không thể nhập GPX có ngày tương lai.");
+        runDate = d;
+      }
+      const runs = getRuns();
+      const nextId = runs.reduce((m, r) => Math.max(m, Number(r.id) || 0), 0) + 1;
+      const sessId = `gps-${Date.now()}`;
+      const session = {
+        id: sessId, status: "finished", source: "gpx_import",
+        started_at: pts[0].recorded_at, ended_at: pts[pts.length - 1].recorded_at,
+        distance_km: km, moving_seconds: ev.movingSec, elapsed_seconds: ev.elapsedSec,
+        avg_pace_sec_per_km: ev.avgPaceSecPerKm, elevation_gain_m: ev.elevationGainM,
+        max_speed_mps: ev.maxSpeedMps, accepted_points: ev.accepted.length,
+        filtered_points: ev.filtered, run_id: nextId,
+      };
+      const gm = getGpsMap();
+      gm[sessId] = { session, rawPoints: pts };
+      saveGpsMap(gm);
+      const rec = {
+        id: nextId, run_date: runDate, distance_km: km, image_hash: "",
+        has_image: false, image_url: "", gps_session_id: sessId, has_gps: true,
+        source: "gps", created_at: new Date().toISOString().slice(0, 19),
+      };
+      runs.push(rec);
+      saveRuns(runs);
+      return { session, run: rec, stats: localComputeStats(getCfg(), runs, runDate, todayIso()) };
+    }
+    if (p.startsWith("/api/gps/sessions/")) {
+      const rest = p.slice("/api/gps/sessions/".length);
+      const slash = rest.indexOf("/");
+      const id = decodeURIComponent(slash === -1 ? rest : rest.slice(0, slash));
+      const sub = slash === -1 ? "" : rest.slice(slash);
+      const gm = getGpsMap();
+      const entry = gm[id];
+      if (!entry) throw new Error("Không tìm thấy phiên GPS.");
+
+      if (method === "GET" && !sub) {
+        const ev = localEvaluateTrack(entry.rawPoints);
+        return { session: entry.session, points: ev.accepted, splits: ev.splits, last_reject_reason: ev.lastRejectReason };
+      }
+      if (method === "POST" && sub === "/points") {
+        const body = JSON.parse(options.body || "{}");
+        const pts = Array.isArray(body) ? body : (body.points || [body]);
+        entry.rawPoints.push(...pts);
+        const ev = localEvaluateTrack(entry.rawPoints);
+        Object.assign(entry.session, {
+          distance_km: Math.round(ev.distanceKm * 1000) / 1000,
+          moving_seconds: ev.movingSec,
+          elapsed_seconds: ev.elapsedSec,
+          avg_pace_sec_per_km: ev.avgPaceSecPerKm,
+          elevation_gain_m: ev.elevationGainM,
+          max_speed_mps: ev.maxSpeedMps,
+          accepted_points: ev.accepted.length,
+          filtered_points: ev.filtered,
+        });
+        saveGpsMap(gm);
+        return {
+          session: entry.session,
+          points: ev.accepted,
+          splits: ev.splits,
+          last_reject_reason: ev.lastRejectReason,
+          elapsed_wall_seconds: (Date.now() - (entry.session.started_ms || Date.now())) / 1000,
+        };
+      }
+      if (method === "POST" && sub === "/pause") {
+        entry.session.status = "paused"; saveGpsMap(gm); return { session: entry.session };
+      }
+      if (method === "POST" && sub === "/resume") {
+        entry.session.status = "active"; saveGpsMap(gm); return { session: entry.session };
+      }
+      if (method === "POST" && sub === "/finish") {
+        const ev = localEvaluateTrack(entry.rawPoints);
+        const km = Math.round(ev.distanceKm * 100) / 100;
+        if (km < 0.01) throw new Error("Quãng đường GPS hợp lệ < 0.01 km, chưa đủ để lưu.");
+        const runs = getRuns();
+        const nextId = runs.reduce((m, r) => Math.max(m, Number(r.id) || 0), 0) + 1;
+        const runDate = todayIso();
+        Object.assign(entry.session, {
+          status: "finished", ended_at: new Date().toISOString().slice(0, 19),
+          distance_km: km, moving_seconds: ev.movingSec, elapsed_seconds: ev.elapsedSec,
+          avg_pace_sec_per_km: ev.avgPaceSecPerKm, elevation_gain_m: ev.elevationGainM,
+          accepted_points: ev.accepted.length, filtered_points: ev.filtered, run_id: nextId,
+        });
+        saveGpsMap(gm);
+        const rec = {
+          id: nextId, run_date: runDate, distance_km: km, image_hash: "",
+          has_image: false, image_url: "", gps_session_id: id, has_gps: true,
+          source: "gps", created_at: new Date().toISOString().slice(0, 19),
+        };
+        runs.push(rec);
+        saveRuns(runs);
+        return { session: entry.session, run: rec, stats: localComputeStats(getCfg(), runs, runDate, runDate) };
+      }
+      if (method === "DELETE" && !sub) {
+        delete gm[id]; saveGpsMap(gm); return { discarded: true, id };
+      }
+    }
+    throw new Error(`Endpoint không hỗ trợ ở chế độ trình duyệt: ${method} ${p}`);
+  }
+
   async function apiFetch(path, options = {}) {
+    if (useStandaloneMode) {
+      return localApiHandler(path, options);
+    }
     const resp = await fetch(path, options);
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) {
@@ -569,7 +1129,12 @@
         `Leo cao +${Number(sess.elevation_gain_m || 0).toFixed(0)} m`;
 
       const gpxLink = $("btn-download-gpx");
-      gpxLink.href = `/api/gps/sessions/${encodeURIComponent(sess.id)}/gpx`;
+      if (useStandaloneMode) {
+        const xml = buildGpxXmlClient(sess, detail.points || []);
+        gpxLink.href = URL.createObjectURL(new Blob([xml], { type: "application/gpx+xml" }));
+      } else {
+        gpxLink.href = `/api/gps/sessions/${encodeURIComponent(sess.id)}/gpx`;
+      }
       gpxLink.setAttribute("download", `vietrace-${run.run_date}-${sess.id}.gpx`);
 
       const splitsWrap = $("route-splits-wrap");
@@ -871,6 +1436,12 @@
     $("settings-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       try {
+        const keyInput = $("cfg-gemini-key");
+        if (keyInput) {
+          const k = keyInput.value.trim();
+          if (k) localStorage.setItem(LS_GEMINI_KEY, k);
+          else localStorage.removeItem(LS_GEMINI_KEY);
+        }
         const payload = {
           mode: $("cfg-mode").value,
           cycle_start_date: $("cfg-start-date").value || todayIso(),
@@ -886,7 +1457,7 @@
         $("settings-panel").classList.add("hidden");
         currentCycleDate = todayIso();
         showFeedback(
-          `Đã cập nhật mục tiêu: ${payload.cycle_days} ngày · ${payload.target_km} km.`,
+          `Đã lưu cài đặt: ${payload.cycle_days} ngày · ${payload.target_km} km.`,
           "success"
         );
         await refreshAll();
@@ -1669,7 +2240,25 @@
 
   document.addEventListener("DOMContentLoaded", async () => {
     if ("serviceWorker" in navigator) {
-      navigator.serviceWorker.register("/sw.js").catch(() => {});
+      navigator.serviceWorker.register("./sw.js").catch(() => {});
+    }
+
+    // Auto-detect C++ Server vs Standalone Browser Mode (GitHub Pages / no run.ps1)
+    if (!useStandaloneMode) {
+      try {
+        const probe = await fetch("/api/config", { cache: "no-store" });
+        if (!probe.ok) useStandaloneMode = true;
+      } catch (_) {
+        useStandaloneMode = true;
+      }
+    }
+    const modePill = $("runtime-mode-pill");
+    if (modePill) {
+      modePill.textContent = useStandaloneMode ? "☁️ Web Độc Lập (GitHub Pages)" : "⚡ C++ Core Server";
+      modePill.classList.remove("hidden");
+    }
+    if ($("cfg-gemini-key")) {
+      $("cfg-gemini-key").value = localStorage.getItem(LS_GEMINI_KEY) || "";
     }
 
     loadGpsQueue();

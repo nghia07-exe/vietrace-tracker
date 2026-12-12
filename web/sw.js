@@ -1,5 +1,5 @@
-const CACHE_NAME = "vietrace365-v1";
-const SHELL_ASSETS = ["/", "/index.html", "/style.css", "/app.js", "/manifest.json", "/icon.svg"];
+const CACHE_NAME = "vietrace365-v2";
+const SHELL_ASSETS = ["./", "./index.html", "./style.css", "./app.js", "./manifest.json", "./icon.svg"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(

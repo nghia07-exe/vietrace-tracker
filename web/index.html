@@ -24,16 +24,14 @@
             <span class="live-dot"></span>
             <span id="realtime-text">--/--/---- · --:--:--</span>
           </span>
+          <span id="runtime-mode-pill" class="mode-pill hidden"></span>
         </div>
         <p id="goal-subtitle" class="subtitle">Đang tải cấu hình mục tiêu...</p>
       </div>
 
       <div class="cycle-nav">
-        <a href="/mobile.html" class="btn btn-ghost" style="text-decoration:none;" title="Mở giao diện gọn nhẹ dành riêng cho điện thoại">
-          📱 Bản Điện Thoại
-        </a>
-        <button id="btn-toggle-settings" class="btn btn-accent" title="Tuỳ chỉnh số ngày, mục tiêu km và ngày bắt đầu">
-          ⚙️ Tuỳ chỉnh mục tiêu
+        <button id="btn-toggle-settings" class="btn btn-accent" title="Tuỳ chỉnh mục tiêu & Gemini API Key">
+          ⚙️ Tuỳ chỉnh
         </button>
         <button id="btn-prev-cycle" class="btn btn-ghost" title="Chu kỳ trước">◀ Trước</button>
         <span id="cycle-range" class="cycle-badge">--/--/---- → --/--/----</span>
@@ -86,6 +84,11 @@
         <label>
           Mục tiêu tổng quãng đường (km)
           <input type="number" id="cfg-target-km" min="0.1" max="10000" step="0.1" required />
+        </label>
+
+        <label class="cfg-key-field">
+          <span>Gemini API Key (cho đọc ảnh OCR trực tiếp trên GitHub Pages, chỉ lưu trên trình duyệt máy bạn)</span>
+          <input type="password" id="cfg-gemini-key" placeholder="AIzaSy... (dán 1 lần duy nhất)" autocomplete="off" />
         </label>
 
         <div class="settings-footer">
