@@ -2,14 +2,14 @@
   "name": "VietRace365 Running Tracker",
   "short_name": "VietRace365",
   "description": "Theo dõi chạy bộ GPS trực tiếp & phân tích tiến độ mục tiêu",
-  "start_url": "/",
+  "start_url": "./",
   "display": "standalone",
   "background_color": "#0f172a",
   "theme_color": "#0f172a",
   "orientation": "portrait-primary",
   "icons": [
     {
-      "src": "/icon.svg",
+      "src": "./icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any maskable"

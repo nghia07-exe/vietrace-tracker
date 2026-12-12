@@ -7,6 +7,8 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>VietRace365 Mobile</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" href="./icon.svg" type="image/svg+xml" />
   <style>
     :root {
       --bg: #0b1120;
@@ -584,6 +586,7 @@
     const STORAGE_SERVER = "vietrace_mobile_server_v1";
     const STORAGE_LOCAL_RUNS = "vietrace_mobile_local_runs_v1";
     const STORAGE_ACTIVE = "vietrace_mobile_active_v1";
+    const STORAGE_GOAL = "vietrace_mobile_goal_v1";
     const GPS_MAX_ACCURACY_M = 65;
 
     const $ = (id) => document.getElementById(id);
@@ -591,6 +594,8 @@
     function getServerBase() {
       const saved = (localStorage.getItem(STORAGE_SERVER) || "").trim().replace(/\/+$/, "");
       if (saved) return saved;
+      const host = window.location.hostname || "";
+      if (host.endsWith(".github.io")) return "";
       if (window.location.protocol === "http:" || window.location.protocol === "https:") {
         return window.location.origin;
       }
@@ -818,6 +823,10 @@
     let watchId = null, wakeLock = null, demoInterval = null, isFlushing = false;
     let serverOnline = false;
     let goalCfg = { mode: "fixed_cycle", cycle_start_date: todayIso(), cycle_days: 14, target_km: 28 };
+    try {
+      const savedGoal = JSON.parse(localStorage.getItem(STORAGE_GOAL) || "null");
+      if (savedGoal && savedGoal.cycle_days && savedGoal.target_km) goalCfg = { ...goalCfg, ...savedGoal };
+    } catch (_) {}
     let calMonthIso = todayIso();
 
     function loadActiveState() {
@@ -865,8 +874,9 @@
       const pill = $("conn-pill");
       if (!getServerBase()) {
         serverOnline = false;
-        pill.textContent = "Ngoại tuyến";
-        pill.className = "conn-pill offline";
+        const isGhPages = (window.location.hostname || "").endsWith(".github.io");
+        pill.textContent = isGhPages ? "📱 Độc lập (HTTPS)" : "Ngoại tuyến";
+        pill.className = isGhPages ? "conn-pill ok" : "conn-pill offline";
         return false;
       }
       try {
@@ -1000,15 +1010,53 @@
           }
         } catch (_) {}
       } else {
-        // Offline summary from local runs
+        // Standalone / Offline full cycle calculation from local runs
         const local = getLocalRuns();
-        const total = local.reduce((acc, r) => acc + Number(r.distance_km), 0);
-        $("ov-cycle-label").textContent = "Chế độ Ngoại tuyến (dữ liệu trên máy)";
-        $("ov-total").textContent = total.toFixed(2);
-        $("ov-target").textContent = String(goalCfg.target_km);
-        $("ov-bar").style.width = `${Math.min(100, (total / goalCfg.target_km) * 100).toFixed(1)}%`;
-        $("ov-pct").textContent = `${((total / goalCfg.target_km) * 100).toFixed(1)}% (offline)`;
-        for (const r of local) dayMap[r.run_date] = (dayMap[r.run_date] || 0) + Number(r.distance_km);
+        const cycleDays = Math.max(1, Number(goalCfg.cycle_days) || 14);
+        const targetKm = Math.max(0.1, Number(goalCfg.target_km) || 28);
+        dailyGoal = targetKm / cycleDays;
+        const todayD = new Date(todayIso() + "T00:00:00Z");
+        let startD, endD, daysPassed, daysLeft;
+        if (goalCfg.mode === "rolling") {
+          endD = todayD;
+          startD = new Date(todayD.getTime() - (cycleDays - 1) * 86400000);
+          daysPassed = cycleDays;
+          daysLeft = 0;
+        } else {
+          const anchorD = new Date((goalCfg.cycle_start_date || todayIso()) + "T00:00:00Z");
+          const diffDays = Math.floor((todayD - anchorD) / 86400000);
+          const idx = Math.floor(diffDays / cycleDays);
+          startD = new Date(anchorD.getTime() + idx * cycleDays * 86400000);
+          endD = new Date(startD.getTime() + (cycleDays - 1) * 86400000);
+          daysPassed = Math.min(cycleDays, Math.max(1, Math.floor((todayD - startD) / 86400000) + 1));
+          daysLeft = Math.max(0, cycleDays - daysPassed);
+        }
+        const sIso = startD.toISOString().slice(0, 10);
+        const eIso = endD.toISOString().slice(0, 10);
+        let cycleTotal = 0;
+        for (const r of local) {
+          if (r.run_date >= sIso && r.run_date <= eIso) cycleTotal += Number(r.distance_km);
+          dayMap[r.run_date] = (dayMap[r.run_date] || 0) + Number(r.distance_km);
+        }
+        const pct = (cycleTotal / targetKm) * 100;
+        const expected = daysPassed * dailyGoal;
+        const delta = cycleTotal - expected;
+        const reqPace = cycleTotal >= targetKm ? 0 : (daysLeft > 0 ? (targetKm - cycleTotal) / daysLeft : targetKm - cycleTotal);
+
+        $("ov-cycle-label").textContent = `${formatDmy(sIso)} → ${formatDmy(eIso)}`;
+        $("ov-total").textContent = cycleTotal.toFixed(2);
+        $("ov-target").textContent = Number.isInteger(targetKm) ? String(targetKm) : targetKm.toFixed(1);
+        $("ov-bar").style.width = `${Math.min(100, Math.max(0, pct)).toFixed(1)}%`;
+        $("ov-pct").textContent = `${pct.toFixed(1)}% hoàn thành · Mục tiêu ${dailyGoal.toFixed(2)} km/ngày`;
+        $("ov-delta").textContent = `${delta >= 0 ? "+" : ""}${delta.toFixed(2)} km`;
+        $("ov-delta").className = delta >= 0 ? "ahead" : "behind";
+        $("ov-pace").textContent = `${reqPace.toFixed(2)} km`;
+        $("ov-days").textContent = `${daysPassed}/${cycleDays} ngày`;
+
+        $("m-cfg-mode").value = goalCfg.mode || "fixed_cycle";
+        $("m-cfg-start").value = goalCfg.cycle_start_date || todayIso();
+        $("m-cfg-days").value = cycleDays;
+        $("m-cfg-km").value = targetKm;
       }
 
       const lead = first.getUTCDay() === 0 ? 6 : first.getUTCDay() - 1;
@@ -1067,6 +1115,38 @@
       }
     }
 
+    function openLocalRouteModal(item) {
+      $("m-modal-title").textContent = `Tuyến GPS trên máy (${formatDmy(item.run_date)})`;
+      $("m-modal-meta").textContent = `${Number(item.distance_km).toFixed(2)} km · ${formatTime(item.moving_sec)} · Pace ${formatPace(item.pace_sec)}/km`;
+      $("m-modal-img").classList.add("hidden");
+      $("m-modal-map").classList.remove("hidden");
+      const gpx = $("m-modal-gpx");
+      gpx.href = URL.createObjectURL(new Blob([buildGpxXml(item)], { type: "application/gpx+xml" }));
+      gpx.setAttribute("download", `vietrace-${item.run_date}-${item.local_id}.gpx`);
+      gpx.classList.remove("hidden");
+      $("m-modal-splits").innerHTML = `<span class="muted">${(item.points || []).length} điểm GPS đã lưu</span>`;
+      $("m-modal").classList.remove("hidden");
+
+      loadLeaflet(() => {
+        setTimeout(() => {
+          if (!modalMap) {
+            modalMap = L.map("m-modal-map", { zoomControl: true });
+            L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19 }).addTo(modalMap);
+          }
+          if (modalLayer) modalLayer.remove();
+          modalMap.invalidateSize();
+          const lls = (item.points || []).map((p) => [p.lat, p.lon]);
+          if (lls.length) {
+            modalLayer = L.layerGroup().addTo(modalMap);
+            const pl = L.polyline(lls, { color: "#22c55e", weight: 4 }).addTo(modalLayer);
+            L.circleMarker(lls[0], { radius: 6, color: "#22c55e", fillOpacity: 1 }).addTo(modalLayer);
+            L.circleMarker(lls[lls.length - 1], { radius: 6, color: "#ef4444", fillOpacity: 1 }).addTo(modalLayer);
+            modalMap.fitBounds(pl.getBounds(), { padding: [20, 20] });
+          }
+        }, 80);
+      });
+    }
+
     function openImageModal(run) {
       $("m-modal-title").textContent = `Ảnh bằng chứng #${run.id}`;
       $("m-modal-meta").textContent = `${formatDmy(run.run_date)} · ${Number(run.distance_km).toFixed(2)} km`;
@@ -1104,15 +1184,17 @@
 
       let html = "";
       for (const lr of localRuns) {
+        const hasPts = lr.points && lr.points.length > 0;
         html += `<div class="run-item">
           <div class="run-top">
-            <div><strong>${formatDmy(lr.run_date)}</strong> <span class="tag">📱 Offline</span>
-              <div class="muted">${formatTime(lr.moving_sec)} · Pace ${formatPace(lr.pace_sec)}/km</div>
+            <div><strong>${formatDmy(lr.run_date)}</strong> <span class="tag">${hasPts ? "🏃 GPS trên máy" : "✍️ Thủ công trên máy"}</span>
+              <div class="muted">${hasPts ? `${formatTime(lr.moving_sec)} · Pace ${formatPace(lr.pace_sec)}/km` : "Lưu cục bộ"}</div>
             </div>
             <div class="run-km">${Number(lr.distance_km).toFixed(2)} km</div>
           </div>
           <div class="run-actions">
-            <button class="btn btn-ghost btn-sm" data-dl-local="${lr.local_id}">⬇ .GPX</button>
+            ${hasPts ? `<button class="btn btn-accent btn-sm" data-map-local="${lr.local_id}">🗺️ Xem bản đồ</button>` : ""}
+            ${hasPts ? `<button class="btn btn-ghost btn-sm" data-dl-local="${lr.local_id}">⬇ .GPX</button>` : ""}
             ${online && !lr.synced ? `<button class="btn btn-primary btn-sm" data-sync-local="${lr.local_id}">☁️ Đồng bộ</button>` : ""}
             <button class="btn btn-red btn-sm" data-del-local="${lr.local_id}">Xoá</button>
           </div>
@@ -1148,6 +1230,10 @@
         await apiCall(`/api/runs/${id}`, { method: "DELETE" });
         await renderHistory();
         await refreshOverview();
+      }));
+      container.querySelectorAll("[data-map-local]").forEach((b) => b.addEventListener("click", () => {
+        const item = getLocalRuns().find((x) => x.local_id === b.getAttribute("data-map-local"));
+        if (item) openLocalRouteModal(item);
       }));
       container.querySelectorAll("[data-dl-local]").forEach((b) => b.addEventListener("click", () => {
         const item = getLocalRuns().find((x) => x.local_id === b.getAttribute("data-dl-local"));
@@ -1198,17 +1284,21 @@
       $("btn-close-goal").addEventListener("click", () => $("ov-goal-panel").classList.add("hidden"));
       $("ov-goal-form").addEventListener("submit", async (e) => {
         e.preventDefault();
-        try {
-          const payload = {
-            mode: $("m-cfg-mode").value,
-            cycle_start_date: $("m-cfg-start").value || todayIso(),
-            cycle_days: parseInt($("m-cfg-days").value, 10),
-            target_km: parseFloat($("m-cfg-km").value),
-          };
-          await apiCall("/api/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
-          $("ov-goal-panel").classList.add("hidden");
-          await refreshOverview();
-        } catch (err) { showNote("ov-goal-msg", err.message, "err"); }
+        const payload = {
+          mode: $("m-cfg-mode").value,
+          cycle_start_date: $("m-cfg-start").value || todayIso(),
+          cycle_days: parseInt($("m-cfg-days").value, 10),
+          target_km: parseFloat($("m-cfg-km").value),
+        };
+        goalCfg = { ...goalCfg, ...payload };
+        try { localStorage.setItem(STORAGE_GOAL, JSON.stringify(goalCfg)); } catch (_) {}
+        if (serverOnline) {
+          try {
+            await apiCall("/api/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+          } catch (err) { showNote("ov-goal-msg", err.message, "err"); return; }
+        }
+        $("ov-goal-panel").classList.add("hidden");
+        await refreshOverview();
       });
 
       $("btn-cal-prev").addEventListener("click", () => {
@@ -1371,13 +1461,23 @@
       $("m-manual-form").addEventListener("submit", async (e) => {
         e.preventDefault();
         const d = $("m-manual-date").value;
+        const km = parseFloat($("m-manual-km").value);
         if (d > todayIso()) { showNote("m-manual-msg", "Không thể chọn ngày tương lai.", "err"); return; }
-        try {
-          await apiCall("/api/runs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ run_date: d, distance_km: parseFloat($("m-manual-km").value) }) });
-          $("m-manual-km").value = "";
-          showNote("m-manual-msg", "✅ Đã lưu buổi chạy thủ công!", "ok");
-          refreshOverview();
-        } catch (err) { showNote("m-manual-msg", err.message, "err"); }
+        if (await checkServer()) {
+          try {
+            await apiCall("/api/runs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ run_date: d, distance_km: km }) });
+            $("m-manual-km").value = "";
+            showNote("m-manual-msg", "✅ Đã lưu buổi chạy thủ công lên Server!", "ok");
+            refreshOverview();
+            return;
+          } catch (err) { showNote("m-manual-msg", err.message, "err"); return; }
+        }
+        const list = getLocalRuns();
+        list.unshift({ local_id: String(Date.now()), run_date: d, distance_km: Number(km.toFixed(2)), moving_sec: 0, pace_sec: 0, points: [], synced: false });
+        saveLocalRuns(list);
+        $("m-manual-km").value = "";
+        showNote("m-manual-msg", "✅ Đã lưu buổi chạy thủ công trên điện thoại!", "ok");
+        refreshOverview();
       });
 
       // Tab 4: History & Connection
