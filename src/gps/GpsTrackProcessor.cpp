@@ -113,17 +113,20 @@ GpsEvaluation GpsTrackProcessor::evaluateTrack(std::vector<GpsPoint>& points,
     for (auto& pt : points) {
         if (!isValidCoordinate(pt.lat, pt.lon)) {
             pt.rejectReason = "invalid_coords";
+            eval.lastRejectReason = pt.rejectReason;
             ++eval.filteredPoints;
             continue;
         }
         if (pt.accuracyM > 0.0 && pt.accuracyM > cfg.maxAccuracyM) {
             pt.rejectReason = "low_accuracy";
+            eval.lastRejectReason = pt.rejectReason;
             ++eval.filteredPoints;
             continue;
         }
 
         if (lastAccepted == nullptr) {
             pt.accepted = true;
+            eval.lastRejectReason.clear();
             lastAccepted = &pt;
             firstAcceptedTs = pt.timestampMs;
             lastAcceptedTs = pt.timestampMs;
@@ -145,6 +148,7 @@ GpsEvaluation GpsTrackProcessor::evaluateTrack(std::vector<GpsPoint>& points,
         // Reject GPS teleport spikes / vehicles
         if (dtSec > 0.05 && impliedSpeed > cfg.maxHumanSpeedMps) {
             pt.rejectReason = "teleport_spike";
+            eval.lastRejectReason = pt.rejectReason;
             ++eval.filteredPoints;
             continue;
         }
@@ -156,11 +160,13 @@ GpsEvaluation GpsTrackProcessor::evaluateTrack(std::vector<GpsPoint>& points,
         }
         if (stepMeters < effectiveMinStep && impliedSpeed < cfg.minMovingSpeedMps) {
             pt.rejectReason = "stationary_jitter";
+            eval.lastRejectReason = pt.rejectReason;
             ++eval.filteredPoints;
             continue;
         }
 
         pt.accepted = true;
+        eval.lastRejectReason.clear();
         ++eval.acceptedPoints;
         totalMeters += stepMeters;
 

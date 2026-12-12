@@ -183,11 +183,24 @@
           </div>
 
           <div class="gps-status-bar">
-            <span id="gps-signal" class="gps-signal-pill">GPS: Sẵn sàng</span>
+            <span id="gps-signal" class="gps-signal-pill">GPS: Chưa định vị</span>
             <span id="gps-points-meta" class="kpi-sub">0 điểm hợp lệ</span>
           </div>
+          <div id="gps-diag-line" class="gps-diag-line">
+            Bấm <strong>🎯 Định vị tôi</strong> để hiện vị trí hiện tại trên bản đồ, hoặc bấm <strong>▶ Bắt đầu chạy</strong>.
+          </div>
 
-          <div id="live-gps-map" class="gps-map"></div>
+          <div class="gps-map-wrap">
+            <div id="live-gps-map" class="gps-map"></div>
+            <div class="gps-map-overlay">
+              <button type="button" id="btn-gps-locate" class="map-fab" title="Định vị vị trí hiện tại của bạn">
+                🎯 Định vị tôi
+              </button>
+              <button type="button" id="btn-gps-follow" class="map-fab active" title="Tự động bám theo vị trí khi di chuyển">
+                📌 Bám vị trí
+              </button>
+            </div>
+          </div>
 
           <div class="gps-controls">
             <button type="button" id="btn-gps-start" class="btn btn-primary">▶ Bắt đầu chạy</button>
@@ -198,6 +211,9 @@
           </div>
 
           <div class="gps-extra-row">
+            <button type="button" id="btn-gps-demo" class="btn btn-ghost btn-sm" title="Chạy thử mô phỏng tuyến đường để kiểm chứng bản đồ & tính km trên máy tính">
+              🧪 Chạy thử mô phỏng
+            </button>
             <label class="btn btn-ghost btn-sm gpx-upload-btn" for="gpx-file-input">
               📂 Nhập file .GPX
               <input type="file" id="gpx-file-input" accept=".gpx,application/gpx+xml,text/xml" hidden />

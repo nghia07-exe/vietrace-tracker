@@ -1,5 +1,5 @@
 CXX := g++
-CXXFLAGS := -std=c++17 -Wall -Wextra -Wpedantic -O2 -Iinclude -Ithird_party
+CXXFLAGS := -std=c++17 -Wall -Wextra -Wpedantic -O2 -MMD -MP -Iinclude -Ithird_party
 LDFLAGS := -lsqlite3 -lws2_32
 
 BUILD_DIR := build
@@ -30,6 +30,7 @@ HTTP_SRCS := \
 CORE_OBJS := $(patsubst src/%.cpp,$(OBJ_DIR)/%.o,$(CORE_SRCS))
 NET_OBJS := $(patsubst src/%.cpp,$(OBJ_DIR)/%.o,$(NET_SRCS))
 HTTP_OBJS := $(patsubst src/%.cpp,$(OBJ_DIR)/%.o,$(HTTP_SRCS))
+ALL_DEPS := $(CORE_OBJS:.o=.d) $(NET_OBJS:.o=.d) $(HTTP_OBJS:.o=.d) $(OBJ_DIR)/main_cli.d $(OBJ_DIR)/main_server.d
 
 .PHONY: all cli server test-part1 test-part2 test-part3 test-gps clean
 
@@ -66,3 +67,5 @@ test-gps: $(CORE_OBJS) tests/test_gps.cpp
 
 clean:
 	@python -c "import shutil, os; shutil.rmtree('$(BUILD_DIR)', ignore_errors=True)"
+
+-include $(ALL_DEPS)

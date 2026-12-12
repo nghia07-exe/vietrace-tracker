@@ -1040,20 +1040,31 @@
   }
 
   // ===========================================================================
-  // Live Multi-Device GPS Runner (Web Geolocation + Capacitor + OwnTracks/GPX)
+  // Live Multi-Device GPS Runner (2-Layer Instant Map + Verified C++ Server)
   // ===========================================================================
   let liveMap = null;
   let livePolyline = null;
-  let liveMarker = null;
+  let myPosMarker = null;
+  let myAccuracyCircle = null;
+  let startFlagMarker = null;
+  let autoFollowGps = true;
+  let lastKnownFix = null; // { lat, lon, accuracy, timestamp }
+
   let activeGpsSession = null;
+  let localTrailLatLngs = [];
   let browserWatchId = null;
   let capacitorWatcherId = null;
   let wakeLockSentinel = null;
   let gpsSyncInterval = null;
-  let gpsTimerInterval = null;
+  let gpsStopwatchInterval = null;
+  let gpsFlushInterval = null;
+  let demoSimInterval = null;
+  let isFlushingGps = false;
+  let gpsElapsedSec = 0;
   let pendingPointQueue = [];
 
   const GPS_QUEUE_KEY = "vietrace_gps_queue_v1";
+  const GPS_MAX_ACCURACY_M = 65;
 
   function loadGpsQueue() {
     try {
@@ -1070,6 +1081,26 @@
     } catch (_) {}
   }
 
+  function setGpsDiag(text, level = "") {
+    const el = $("gps-diag-line");
+    if (!el) return;
+    el.textContent = text;
+    el.className = level ? `gps-diag-line is-${level}` : "gps-diag-line";
+  }
+
+  function describeRejectReason(reason, acc) {
+    if (reason === "low_accuracy") {
+      return `⚠️ Tín hiệu GPS yếu (±${Math.round(acc || 0)}m > ${GPS_MAX_ACCURACY_M}m — Wi-Fi/trong nhà). Vị trí vẫn hiện trên bản đồ nhưng chưa tính km; hãy ra ngoài trời thoáng hoặc dùng 🧪 Chạy thử mô phỏng.`;
+    }
+    if (reason === "stationary_jitter") {
+      return "Đang đứng yên (lọc rung lắc GPS). Di chuyển > 3m để vẽ vết đường.";
+    }
+    if (reason === "teleport_spike") {
+      return "⚠️ Đã lọc 1 điểm nhảy toạ độ bất thường (> 41 km/h).";
+    }
+    return "";
+  }
+
   function initLiveMap() {
     if (!window.L || liveMap) return;
     liveMap = L.map("live-gps-map", { zoomControl: true }).setView([10.7769, 106.7009], 15);
@@ -1077,11 +1108,141 @@
       maxZoom: 19,
       attribution: "© OpenStreetMap",
     }).addTo(liveMap);
-    livePolyline = L.polyline([], { color: "#22c55e", weight: 5 }).addTo(liveMap);
+    livePolyline = L.polyline([], { color: "#22c55e", weight: 5, opacity: 0.95 }).addTo(liveMap);
+
+    // Disable auto-follow if user drags the map manually
+    liveMap.on("dragstart", () => {
+      autoFollowGps = false;
+      $("btn-gps-follow")?.classList.remove("active");
+    });
+  }
+
+  // Layer 1: ALWAYS show user's real-time position & accuracy ring immediately
+  function showCurrentPositionOnMap(lat, lon, accuracyM, shouldZoom = false) {
+    lastKnownFix = { lat, lon, accuracy: accuracyM || 0, timestamp: Date.now() };
+    if (!liveMap || !window.L) return;
+
+    const latlng = [lat, lon];
+    const radius = Math.max(5, Math.min(2000, Number(accuracyM) || 15));
+
+    if (!myAccuracyCircle) {
+      myAccuracyCircle = L.circle(latlng, {
+        radius,
+        color: "#38bdf8",
+        weight: 1,
+        fillColor: "#38bdf8",
+        fillOpacity: 0.16,
+      }).addTo(liveMap);
+    } else {
+      myAccuracyCircle.setLatLng(latlng);
+      myAccuracyCircle.setRadius(radius);
+    }
+
+    if (!myPosMarker) {
+      const pulseIcon = L.divIcon({
+        className: "",
+        html: '<div class="gps-pulse-marker"></div>',
+        iconSize: [16, 16],
+        iconAnchor: [8, 8],
+      });
+      myPosMarker = L.marker(latlng, { icon: pulseIcon, zIndexOffset: 500 }).addTo(liveMap);
+    } else {
+      myPosMarker.setLatLng(latlng);
+    }
+
+    if (shouldZoom) {
+      const targetZoom = radius > 300 ? 15 : 17;
+      liveMap.setView(latlng, targetZoom, { animate: true });
+    } else if (autoFollowGps) {
+      liveMap.panTo(latlng, { animate: true });
+    }
+
+    const sig = $("gps-signal");
+    const accRound = Math.round(accuracyM || 0);
+    if (accRound > 0 && accRound <= 20) {
+      sig.textContent = `GPS Tốt · ±${accRound}m`;
+      sig.className = "gps-signal-pill is-live";
+    } else if (accRound > 20 && accRound <= GPS_MAX_ACCURACY_M) {
+      sig.textContent = `GPS Trung bình · ±${accRound}m`;
+      sig.className = "gps-signal-pill is-live";
+    } else if (accRound > GPS_MAX_ACCURACY_M) {
+      sig.textContent = `Tín hiệu yếu · ±${accRound}m`;
+      sig.className = "gps-signal-pill is-warn";
+    }
+
+    if (!activeGpsSession) {
+      if (accRound > GPS_MAX_ACCURACY_M) {
+        setGpsDiag(
+          `Đã định vị (${lat.toFixed(5)}, ${lon.toFixed(5)}) · Sai số ±${accRound}m (Wi-Fi/trong nhà). Ra ngoài trời để đạt ≤ ${GPS_MAX_ACCURACY_M}m hoặc bấm 🧪 Chạy thử mô phỏng.`,
+          "warn"
+        );
+      } else {
+        setGpsDiag(
+          `Đã định vị chính xác (${lat.toFixed(5)}, ${lon.toFixed(5)}) · Sai số ±${accRound}m. Sẵn sàng chạy!`,
+          "ok"
+        );
+      }
+    }
+  }
+
+  function locateMeOnce(silent = false) {
+    if (!("geolocation" in navigator)) {
+      if (!silent) setGpsDiag("Trình duyệt không hỗ trợ Geolocation.", "warn");
+      return;
+    }
+    if (!silent) {
+      setGpsDiag("Đang dò vị trí hiện tại của bạn...");
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        autoFollowGps = true;
+        $("btn-gps-follow")?.classList.add("active");
+        showCurrentPositionOnMap(
+          pos.coords.latitude,
+          pos.coords.longitude,
+          pos.coords.accuracy,
+          true
+        );
+      },
+      (err) => {
+        if (!silent) {
+          setGpsDiag(`Không lấy được vị trí (${err.code}): ${err.message}. Hãy cho phép quyền Vị trí trên trình duyệt.`, "warn");
+        }
+      },
+      { enableHighAccuracy: true, maximumAge: 5000, timeout: 12000 }
+    );
+  }
+
+  function renderTrailOnMap(latlngs) {
+    if (!liveMap || !livePolyline || !window.L) return;
+    livePolyline.setLatLngs(latlngs);
+    if (latlngs.length > 0) {
+      if (!startFlagMarker) {
+        startFlagMarker = L.circleMarker(latlngs[0], {
+          radius: 7,
+          color: "#ffffff",
+          weight: 2,
+          fillColor: "#22c55e",
+          fillOpacity: 1,
+        })
+          .bindTooltip("Xuất phát")
+          .addTo(liveMap);
+      } else {
+        startFlagMarker.setLatLng(latlngs[0]);
+      }
+      const last = latlngs[latlngs.length - 1];
+      if (!lastKnownFix || activeGpsSession?.source === "owntracks" || activeGpsSession?.source === "gpslogger") {
+        showCurrentPositionOnMap(last[0], last[1], 10, false);
+      }
+    } else if (startFlagMarker) {
+      startFlagMarker.remove();
+      startFlagMarker = null;
+    }
   }
 
   function updateGpsUi(detail) {
     const sess = detail ? detail.session : null;
+    const prevId = activeGpsSession ? activeGpsSession.id : null;
     activeGpsSession = sess;
 
     const isActive = sess && sess.status === "active";
@@ -1094,51 +1255,55 @@
     $("btn-gps-finish").classList.toggle("hidden", !hasSess);
     $("btn-gps-discard").classList.toggle("hidden", !hasSess);
 
-    const sig = $("gps-signal");
     if (!hasSess) {
+      gpsElapsedSec = 0;
+      localTrailLatLngs = [];
       $("gps-distance").innerHTML = `0.00 <small>km</small>`;
       $("gps-time").textContent = "00:00";
       $("gps-pace").innerHTML = `--:-- <small>/km</small>`;
       $("gps-points-meta").textContent = "0 điểm hợp lệ";
-      sig.textContent = "GPS: Sẵn sàng";
-      sig.className = "gps-signal-pill";
-      if (livePolyline) livePolyline.setLatLngs([]);
-      if (liveMarker) {
-        liveMarker.remove();
-        liveMarker = null;
+      renderTrailOnMap([]);
+      if (!lastKnownFix) {
+        $("gps-signal").textContent = "GPS: Chưa định vị";
+        $("gps-signal").className = "gps-signal-pill";
       }
       return;
     }
 
+    if (prevId !== sess.id) {
+      gpsElapsedSec = Math.round(detail.elapsed_wall_seconds || sess.moving_seconds || 0);
+    } else if (detail.elapsed_wall_seconds && detail.elapsed_wall_seconds > gpsElapsedSec + 2) {
+      gpsElapsedSec = Math.round(detail.elapsed_wall_seconds);
+    }
+
     $("gps-distance").innerHTML = `${Number(sess.distance_km).toFixed(2)} <small>km</small>`;
-    $("gps-time").textContent = formatDurationMMSS(sess.moving_seconds);
+    $("gps-time").textContent = formatDurationMMSS(gpsElapsedSec);
     $("gps-pace").innerHTML = `${formatPace(sess.avg_pace_sec_per_km)} <small>/km</small>`;
     $("gps-points-meta").textContent =
       `${sess.accepted_points} điểm hợp lệ (lọc ${sess.filtered_points} nhiễu)` +
-      (pendingPointQueue.length ? ` · ${pendingPointQueue.length} chờ đồng bộ` : "");
+      (pendingPointQueue.length ? ` · ${pendingPointQueue.length} chờ gửi` : "");
 
-    sig.textContent = isActive
-      ? `LIVE (${sess.source})`
-      : `TẠM DỪNG (${sess.source})`;
-    sig.className = `gps-signal-pill ${isActive ? "is-live" : "is-warn"}`;
-
-    const pts = (detail.points || []).map((p) => [p.lat, p.lon]);
-    if (liveMap && livePolyline && pts.length > 0) {
-      livePolyline.setLatLngs(pts);
-      const last = pts[pts.length - 1];
-      if (!liveMarker) {
-        liveMarker = L.circleMarker(last, {
-          radius: 7,
-          color: "#ffffff",
-          weight: 2,
-          fillColor: "#38bdf8",
-          fillOpacity: 1,
-        }).addTo(liveMap);
-      } else {
-        liveMarker.setLatLng(last);
-      }
-      liveMap.panTo(last, { animate: true });
+    if (!lastKnownFix) {
+      const sig = $("gps-signal");
+      sig.textContent = isActive ? `LIVE (${sess.source})` : `TẠM DỪNG (${sess.source})`;
+      sig.className = `gps-signal-pill ${isActive ? "is-live" : "is-warn"}`;
     }
+
+    if (detail.last_reject_reason && sess.accepted_points === 0) {
+      const msg = describeRejectReason(detail.last_reject_reason, lastKnownFix?.accuracy);
+      if (msg) setGpsDiag(msg, "warn");
+    } else if (sess.accepted_points > 0) {
+      setGpsDiag(
+        `Đang vẽ vết chạy (${sess.accepted_points} điểm · ${Number(sess.distance_km).toFixed(2)} km · Nguồn: ${sess.source}).`,
+        "ok"
+      );
+    }
+
+    const serverPts = (detail.points || []).map((p) => [p.lat, p.lon]);
+    if (serverPts.length >= localTrailLatLngs.length) {
+      localTrailLatLngs = serverPts;
+    }
+    renderTrailOnMap(localTrailLatLngs);
   }
 
   async function acquireWakeLock() {
@@ -1159,9 +1324,10 @@
   }
 
   async function flushGpsQueue() {
-    if (!activeGpsSession || activeGpsSession.status !== "active" || !pendingPointQueue.length) {
+    if (isFlushingGps || !activeGpsSession || activeGpsSession.status !== "active" || !pendingPointQueue.length) {
       return;
     }
+    isFlushingGps = true;
     const batch = pendingPointQueue.slice();
     try {
       const detail = await apiFetch(
@@ -1177,24 +1343,35 @@
       updateGpsUi(detail);
     } catch (_) {
       // Keep buffered offline until connection returns
+    } finally {
+      isFlushingGps = false;
     }
   }
 
   function handleNewPosition(lat, lon, accuracyM, altitudeM, speedMps, timestampMs) {
+    // Always move blue dot + accuracy circle immediately on map
+    showCurrentPositionOnMap(lat, lon, accuracyM, !lastKnownFix);
+
     if (!activeGpsSession || activeGpsSession.status !== "active") return;
+
+    const acc = Number(accuracyM) || 0;
+    if (acc > GPS_MAX_ACCURACY_M) {
+      setGpsDiag(describeRejectReason("low_accuracy", acc), "warn");
+    } else {
+      // Optimistically append to client trail immediately for zero-lag drawing
+      localTrailLatLngs.push([lat, lon]);
+      renderTrailOnMap(localTrailLatLngs);
+    }
+
     pendingPointQueue.push({
       lat,
       lon,
-      accuracy_m: accuracyM || 0,
+      accuracy_m: acc,
       altitude_m: altitudeM ?? null,
       speed_mps: speedMps ?? -1,
       timestamp_ms: timestampMs || Date.now(),
     });
     saveGpsQueue();
-    if (accuracyM) {
-      const sig = $("gps-signal");
-      sig.textContent = `LIVE · Sai số ±${Math.round(accuracyM)}m`;
-    }
     flushGpsQueue();
   }
 
@@ -1227,7 +1404,7 @@
     }
 
     if (!("geolocation" in navigator)) {
-      showFeedback("Trình duyệt không hỗ trợ GPS. Hãy dùng OwnTracks/GPSLogger hoặc nhập .GPX.", "warn");
+      setGpsDiag("Trình duyệt không hỗ trợ GPS. Hãy dùng OwnTracks/GPSLogger hoặc 🧪 Chạy thử mô phỏng.", "warn");
       return;
     }
     if (browserWatchId !== null) return;
@@ -1244,14 +1421,25 @@
         );
       },
       (err) => {
-        $("gps-signal").textContent = `Lỗi GPS: ${err.message}`;
+        $("gps-signal").textContent = `Lỗi GPS (${err.code})`;
         $("gps-signal").className = "gps-signal-pill is-warn";
+        setGpsDiag(`Lỗi GPS: ${err.message}. Nếu dùng trên điện thoại, hãy mở qua HTTPS (.\\tunnel.ps1).`, "warn");
       },
       { enableHighAccuracy: true, maximumAge: 1000, timeout: 15000 }
     );
   }
 
+  function stopDemoSimulation() {
+    if (demoSimInterval) {
+      clearInterval(demoSimInterval);
+      demoSimInterval = null;
+      const btn = $("btn-gps-demo");
+      if (btn) btn.textContent = "🧪 Chạy thử mô phỏng";
+    }
+  }
+
   async function stopLocationWatch() {
+    stopDemoSimulation();
     const capBg = window.Capacitor?.Plugins?.BackgroundGeolocation;
     if (capBg && capacitorWatcherId) {
       try {
@@ -1273,13 +1461,13 @@
         const prevStatus = activeGpsSession ? activeGpsSession.status : null;
         updateGpsUi(data);
         if (
-          data.session.source === "web_gps" ||
-          data.session.source === "mobile_app"
+          (data.session.source === "web_gps" || data.session.source === "mobile_app") &&
+          data.session.status === "active" &&
+          prevStatus !== "active" &&
+          !demoSimInterval
         ) {
-          if (data.session.status === "active" && prevStatus !== "active") {
-            await acquireWakeLock();
-            await startLocationWatch();
-          }
+          await acquireWakeLock();
+          await startLocationWatch();
         }
       } else if (activeGpsSession) {
         await stopLocationWatch();
@@ -1293,6 +1481,15 @@
     $("owntracks-url").textContent = `${origin}/api/gps/owntracks`;
     $("gpslogger-url").textContent =
       `${origin}/api/gps/gpslogger?lat=%LAT&lon=%LON&acc=%ACC&alt=%ALT&spd=%SPD&time=%TIME`;
+
+    $("btn-gps-locate").addEventListener("click", () => locateMeOnce(false));
+    $("btn-gps-follow").addEventListener("click", () => {
+      autoFollowGps = !autoFollowGps;
+      $("btn-gps-follow").classList.toggle("active", autoFollowGps);
+      if (autoFollowGps && lastKnownFix && liveMap) {
+        liveMap.panTo([lastKnownFix.lat, lastKnownFix.lon], { animate: true });
+      }
+    });
 
     $("btn-toggle-bg-guide").addEventListener("click", () => {
       $("bg-guide-box").classList.toggle("hidden");
@@ -1308,13 +1505,64 @@
           body: JSON.stringify({ source: isNative ? "mobile_app" : "web_gps" }),
         });
         pendingPointQueue = [];
+        localTrailLatLngs = [];
+        gpsElapsedSec = 0;
         saveGpsQueue();
-        updateGpsUi({ session: res.session, points: [], splits: [] });
+        updateGpsUi({ session: res.session, points: [], splits: [], elapsed_wall_seconds: 0 });
+        setGpsDiag("Đã bắt đầu phiên chạy! Đang dò vệ tinh GPS & vẽ vị trí của bạn...");
         await acquireWakeLock();
+        locateMeOnce(false);
         await startLocationWatch();
-        showFeedback("Đã bắt đầu ghi GPS! Hãy chạy và bấm Kết thúc khi hoàn thành.", "info");
       } catch (err) {
         showFeedback(`Không thể bắt đầu GPS: ${err.message}`, "error");
+      }
+    });
+
+    // Demo GPS run simulator (lets user verify live blue dot + green trail + km/pace on desktop PC)
+    $("btn-gps-demo").addEventListener("click", async () => {
+      if (demoSimInterval) {
+        stopDemoSimulation();
+        setGpsDiag("Đã dừng mô phỏng. Bạn có thể bấm 🏁 Kết thúc & Lưu hoặc ✕ Huỷ.");
+        return;
+      }
+      clearFeedback();
+      try {
+        if (!activeGpsSession) {
+          const res = await apiFetch("/api/gps/sessions", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ source: "demo_gps" }),
+          });
+          pendingPointQueue = [];
+          localTrailLatLngs = [];
+          gpsElapsedSec = 0;
+          saveGpsQueue();
+          updateGpsUi({ session: res.session, points: [], splits: [], elapsed_wall_seconds: 0 });
+        }
+        autoFollowGps = true;
+        $("btn-gps-follow").classList.add("active");
+        $("btn-gps-demo").textContent = "⏹ Dừng mô phỏng";
+
+        let curLat = lastKnownFix ? lastKnownFix.lat : 10.7769;
+        let curLon = lastKnownFix ? lastKnownFix.lon : 106.7009;
+        let stepIdx = 0;
+        // Simulate a ~3.5 m/s (~4:45/km) curved running loop
+        const emitStep = () => {
+          if (!activeGpsSession || activeGpsSession.status !== "active") {
+            stopDemoSimulation();
+            return;
+          }
+          const angle = stepIdx * 0.08;
+          curLat += Math.cos(angle) * 0.000042; // ~4.6m/s step per 1.2s
+          curLon += Math.sin(angle) * 0.000042;
+          stepIdx++;
+          handleNewPosition(curLat, curLon, 5, 10 + (stepIdx % 6), 3.6, Date.now());
+        };
+        emitStep();
+        demoSimInterval = setInterval(emitStep, 1200);
+        showFeedback("🧪 Đang mô phỏng tuyến chạy GPS trực tiếp trên bản đồ!", "info");
+      } catch (err) {
+        showFeedback(`Không thể chạy mô phỏng: ${err.message}`, "error");
       }
     });
 
@@ -1353,6 +1601,7 @@
     $("btn-gps-finish").addEventListener("click", async () => {
       if (!activeGpsSession) return;
       try {
+        stopDemoSimulation();
         await flushGpsQueue();
         const res = await apiFetch(
           `/api/gps/sessions/${encodeURIComponent(activeGpsSession.id)}/finish`,
@@ -1438,8 +1687,26 @@
     await refreshAll();
     await pollActiveGpsSession();
 
+    // Auto-locate immediately if browser already granted geolocation permission
+    if (navigator.permissions?.query) {
+      navigator.permissions
+        .query({ name: "geolocation" })
+        .then((st) => {
+          if (st.state === "granted") locateMeOnce(true);
+        })
+        .catch(() => {});
+    }
+
+    // Real 1-second live stopwatch while running
+    gpsStopwatchInterval = setInterval(() => {
+      if (activeGpsSession && activeGpsSession.status === "active") {
+        gpsElapsedSec += 1;
+        $("gps-time").textContent = formatDurationMMSS(gpsElapsedSec);
+      }
+    }, 1000);
+
     gpsSyncInterval = setInterval(pollActiveGpsSession, 2500);
-    gpsTimerInterval = setInterval(() => {
+    gpsFlushInterval = setInterval(() => {
       if (activeGpsSession && activeGpsSession.status === "active") {
         flushGpsQueue();
       }

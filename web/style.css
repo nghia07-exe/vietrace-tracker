@@ -946,3 +946,70 @@ input[readonly] {
   font-size: 0.8rem;
   font-variant-numeric: tabular-nums;
 }
+
+.gps-diag-line {
+  font-size: 0.78rem;
+  color: var(--muted);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 10px;
+  margin-bottom: 8px;
+}
+
+.gps-diag-line.is-warn {
+  border-color: rgba(245, 158, 11, 0.45);
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.1);
+}
+
+.gps-diag-line.is-ok {
+  border-color: rgba(34, 197, 94, 0.4);
+  color: #bbf7d0;
+  background: rgba(34, 197, 94, 0.08);
+}
+
+.gps-map-wrap {
+  position: relative;
+}
+
+.gps-map-overlay {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 450;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.map-fab {
+  background: rgba(15, 23, 42, 0.9);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+}
+
+.map-fab:hover {
+  border-color: var(--primary);
+}
+
+.map-fab.active {
+  background: rgba(56, 189, 248, 0.2);
+  border-color: var(--primary);
+  color: #e0f2fe;
+}
+
+.gps-pulse-marker {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #38bdf8;
+  border: 3px solid #ffffff;
+  box-shadow: 0 0 0 6px rgba(56, 189, 248, 0.35);
+}

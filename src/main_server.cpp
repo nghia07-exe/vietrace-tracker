@@ -91,11 +91,21 @@ json gpsDetailToJson(const GpsSessionDetail& d) {
             {"pace_sec_per_km", sp.paceSecPerKm}
         });
     }
+    double wallSeconds = d.evaluation.elapsedSeconds;
+    if (!d.session.startedAt.empty() && d.session.status == "active") {
+        int64_t startMs = GpsTrackProcessor::parseTimestampMs(d.session.startedAt);
+        int64_t nowMs = GpsTrackProcessor::parseTimestampMs(Date::currentTimestampIso());
+        if (startMs > 0 && nowMs >= startMs) {
+            wallSeconds = std::max(wallSeconds, static_cast<double>(nowMs - startMs) / 1000.0);
+        }
+    }
     return json{
         {"session", gpsSessionToJson(d.session)},
         {"points", pts},
         {"splits", splits},
-        {"current_speed_mps", d.evaluation.currentSpeedMps}
+        {"current_speed_mps", d.evaluation.currentSpeedMps},
+        {"last_reject_reason", d.evaluation.lastRejectReason},
+        {"elapsed_wall_seconds", wallSeconds}
     };
 }
 

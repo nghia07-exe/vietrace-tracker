@@ -29,7 +29,7 @@ struct KmSplit {
 };
 
 struct GpsFilterConfig {
-    double maxAccuracyM = 35.0;           // Drop points with accuracy > 35m
+    double maxAccuracyM = 65.0;           // Drop points with accuracy > 65m (blocks Wi-Fi/IP, allows urban GPS)
     double minStepMeters = 2.5;           // Ignore stationary GPS drift < 2.5m
     double maxHumanSpeedMps = 11.5;       // Reject spikes/vehicles > 41.4 km/h
     double minMovingSpeedMps = 0.5;       // Speed below 0.5 m/s (~1.8 km/h) counts as paused
@@ -64,6 +64,7 @@ struct GpsEvaluation {
     double elevationGainM = 0.0;
     int acceptedPoints = 0;
     int filteredPoints = 0;
+    std::string lastRejectReason;
     std::vector<KmSplit> splits;
 };
 
